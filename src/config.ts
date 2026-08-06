@@ -22,3 +22,16 @@
  * stays live to the type checker and can't quietly rot while it's switched off.
  */
 export const SHOW_TABLE_COST: boolean = false;
+
+/**
+ * How much brisker the attract reel runs than a live submission.
+ *
+ * Nobody is waiting on the reel, so it can push along. It lives here rather than
+ * in App.tsx because it is no longer only a matter of pace: the decode walk
+ * switches from a step-by-step descent to a summarized sweep above a bit rate
+ * (see `isStepping` in lib/timeline.ts), and this multiplier feeds that rate. A
+ * value that pushed the reel over the line would mean an unattended wall quietly
+ * never showed the descent — so `scripts/test-timeline.ts` asserts against this
+ * constant, and needs to be able to import it.
+ */
+export const REEL_SPEED = 1.15;

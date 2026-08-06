@@ -18,6 +18,14 @@ export interface Entry {
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
+/**
+ * A page of prose has no business being a leaderboard row, and the panel is a
+ * fixed column on the wall — so a long entry is shown by its opening words.
+ * Enough to recognize what you sent, which is all this line has to do.
+ */
+const MAX_ROW = 22;
+const shorten = (text: string) => (text.length > MAX_ROW ? `${text.slice(0, MAX_ROW - 1)}…` : text);
+
 export default function Leaderboard({ entries, challenge }: { entries: Entry[]; challenge: number }) {
   return (
     <section className="panel board shown" aria-label="Best compression so far">
@@ -26,7 +34,9 @@ export default function Leaderboard({ entries, challenge }: { entries: Entry[]; 
         {entries.map((e, i) => (
           <li key={e.text}>
             <span className="rank">{i + 1}</span>
-            <span className="word">{e.text}</span>
+            <span className="word" title={e.text}>
+              {shorten(e.text)}
+            </span>
             <span className="saved">{pct(e.saved)}</span>
           </li>
         ))}

@@ -23,9 +23,44 @@ export const GATHER_MS = 1500;
 export const MERGE_MS = 700;
 export const CODES_MS = 900;
 export const RIBBONS_MS = 1000;
-/** Per encoded bit, then capped — a 200-bit message shouldn't take 20 seconds to re-read. */
-export const DECODE_MS_PER_BIT = 70;
-export const DECODE_MS_MAX = 7000;
+/**
+ * Per encoded bit, then capped.
+ *
+ * This is the pace of the payoff — the walker re-reading the bitstream back into
+ * letters, which is the step that shows the code isn't merely short but
+ * unambiguous. At 70ms a bit it was a blur: fourteen decisions a second, far too
+ * fast to follow a single one down the tree. Two fifths of a second per bit is a
+ * pace you can actually watch a branch being taken at, and it is what lets the
+ * full descent be drawn again rather than summarized. See MAX_FLASH_HZ.
+ *
+ * Set at 400 rather than the 334 the flash limit would strictly allow, so that
+ * the reel's 1.15× nudge still leaves the walk inside it — a demo loop that
+ * silently lost the stepped descent would mean most visitors never saw it.
+ */
+export const DECODE_MS_PER_BIT = 400;
+/**
+ * …but a long message still has to finish inside a visitor's attention span.
+ *
+ * This is also what draws the line between the two walk modes: 12s at 400ms a
+ * bit is 30 bits, so every single word and every synthetic string on the menu
+ * gets the full descent, and sentences and pages get the summarized sweep. One
+ * word, one walk you can follow, is a line worth having land on a round number.
+ */
+export const DECODE_MS_MAX = 12_000;
+
+/**
+ * The most times a second anything large and bright on the wall may change.
+ *
+ * This is a safety limit, not a taste one. The decode walker lights the path
+ * from the root down to a leaf in accent — metres of bright line and a filled
+ * tile, on a 2.7m screen someone may be standing right in front of. Large, high
+ * contrast, 3–60 Hz is the combination that provokes photosensitive seizures,
+ * and three per second is the ceiling in WCAG 2.3.1 and the Harding test.
+ *
+ * Everything the walker does is held under it, by one of two means depending on
+ * how fast the bits are going by — see `Frame.stepping`.
+ */
+export const MAX_FLASH_HZ = 3;
 
 export interface Frame {
   phase: Phase;
@@ -37,8 +72,50 @@ export interface Frame {
   stepT: number;
   /** Encoded bits consumed by the decode walker so far. */
   decoded: number;
+  /**
+   * `decoded` with its fraction kept — where the walker is *between* two nodes,
+   * so the descent can be drawn as movement down an edge rather than as a jump
+   * from one lit path to the next.
+   */
+  bit: number;
+  /**
+   * Whether the walk is slow enough to draw bit by bit.
+   *
+   * A short word decodes at DECODE_MS_PER_BIT and every branch can be followed.
+   * A page has three thousand bits to get through inside DECODE_MS_MAX, which is
+   * hundreds a second — too fast to see a single decision, and far too fast to
+   * light the path for each one. So there are two modes, and this says which:
+   *
+   *   stepping   the marker glides down one edge at a time, edges light behind
+   *              it as it passes and fade at the end of each symbol. Movement,
+   *              not blinking, and gated to MAX_FLASH_HZ bits a second.
+   *   summarized the path is relit whole, but no more than MAX_FLASH_HZ times a
+   *              second — `lit` rather than `decoded`.
+   *
+   * The threshold is the same number in both cases, which is not a coincidence:
+   * the rate at which a descent stops being followable is about the rate at
+   * which relighting it starts being a flash.
+   */
+  stepping: boolean;
+  /**
+   * `decoded`, held still between highlight ticks. What the path follows when
+   * the walk is not `stepping`. See MAX_FLASH_HZ.
+   */
+  lit: number;
   /** Total elapsed, unscaled by speed — for ambient motion that shouldn't slow down. */
   elapsed: number;
+}
+
+/**
+ * Whether this message's descent can be drawn bit by bit at this speed.
+ *
+ * Measured against the wall clock, so asking for 2× can't push the walk past the
+ * rate the limit exists to hold it under — it drops to the summarized mode
+ * instead, which is capped by construction.
+ */
+export function isStepping(h: Huffman, speed = 1): boolean {
+  const seconds = decodeDuration(h) / speed / 1000;
+  return h.encoded.length / seconds <= MAX_FLASH_HZ;
 }
 
 export function decodeDuration(h: Huffman): number {
@@ -84,29 +161,52 @@ export function frameAt(elapsed: number, h: Huffman, speed = 1): Frame {
   const buildMs = h.steps.length * MERGE_MS;
   const decodeMs = decodeDuration(h);
 
+  const stepping = isStepping(h, speed);
+
   let t = scaled;
-  const frame: Frame = { phase: 'hold', t: 1, step: h.steps.length, stepT: 0, decoded: h.encoded.length, elapsed };
+  const frame: Frame = {
+    phase: 'hold',
+    t: 1,
+    step: h.steps.length,
+    stepT: 0,
+    decoded: h.encoded.length,
+    bit: h.encoded.length,
+    stepping,
+    lit: h.encoded.length,
+    elapsed,
+  };
+  const before = { decoded: 0, bit: 0, lit: 0 };
 
   if (t < GATHER_MS) {
-    return { ...frame, phase: 'gather', t: t / GATHER_MS, step: 0, stepT: 0, decoded: 0 };
+    return { ...frame, ...before, phase: 'gather', t: t / GATHER_MS, step: 0, stepT: 0 };
   }
   t -= GATHER_MS;
 
   if (t < buildMs) {
     const step = Math.floor(t / MERGE_MS);
-    return { ...frame, phase: 'build', t: t / Math.max(1, buildMs), step, stepT: (t % MERGE_MS) / MERGE_MS, decoded: 0 };
+    return { ...frame, ...before, phase: 'build', t: t / Math.max(1, buildMs), step, stepT: (t % MERGE_MS) / MERGE_MS };
   }
   t -= buildMs;
 
-  if (t < CODES_MS) return { ...frame, phase: 'codes', t: t / CODES_MS, decoded: 0 };
+  if (t < CODES_MS) return { ...frame, ...before, phase: 'codes', t: t / CODES_MS };
   t -= CODES_MS;
 
-  if (t < RIBBONS_MS) return { ...frame, phase: 'ribbons', t: t / RIBBONS_MS, decoded: 0 };
+  if (t < RIBBONS_MS) return { ...frame, ...before, phase: 'ribbons', t: t / RIBBONS_MS };
   t -= RIBBONS_MS;
 
   if (t < decodeMs) {
     const p = t / decodeMs;
-    return { ...frame, phase: 'decode', t: p, decoded: Math.floor(p * h.encoded.length) };
+    // The summarized highlight follows real seconds on the wall, not scaled
+    // ones: speeding the sequence up must not speed the flashing up with it.
+    const tick = Math.floor((t / speed) / (1000 / MAX_FLASH_HZ)) * (1000 / MAX_FLASH_HZ) * speed;
+    return {
+      ...frame,
+      phase: 'decode',
+      t: p,
+      bit: p * h.encoded.length,
+      decoded: Math.floor(p * h.encoded.length),
+      lit: Math.floor((tick / decodeMs) * h.encoded.length),
+    };
   }
 
   return frame;

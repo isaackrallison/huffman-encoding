@@ -47,6 +47,10 @@ for (const entry of REEL) {
   check('GATTACA: an alphabet of four, coded in under two bits a base',
     dna.codes.size === 4 && dna.huffmanBits / dna.text.length < 2,
     `${(dna.huffmanBits / dna.text.length).toFixed(2)} bits/base`);
+  // The caption used to say seven, which is the figure for an alphabet of two.
+  // Four symbols need two bits, so six of ASCII's eight are the waste.
+  check('GATTACA: and six of ASCII\'s eight bits really are the waste',
+    8 - Math.ceil(Math.log2(dna.codes.size)) === 6);
 
   const sentence = buildHuffman('TO BE OR NOT TO BE');
   check('TO BE OR NOT TO BE: the space wins the shortest code',

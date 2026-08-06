@@ -10,10 +10,10 @@
  * so carrying a session forward would hand one visitor's words to the next.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SHOW_TABLE_COST } from './config.ts';
+import { REEL_SPEED, SHOW_TABLE_COST } from './config.ts';
 import { buildHuffman, type Huffman } from './lib/huffman.ts';
 import { REEL } from './lib/demo.ts';
-import { footronEnabled, useFootronControls } from './lib/footron.ts';
+import { MAX_SPEED, footronEnabled, useFootronControls } from './lib/footron.ts';
 import { RANDOM_WORDS, normalize } from './lib/text.ts';
 import { letterColors } from './lib/palette.ts';
 import { frameAt, phaseBoundaries, totalDuration, type Phase } from './lib/timeline.ts';
@@ -39,8 +39,6 @@ const WALL_CHROME = FOOTRON || params.get('wall') === '1';
 const IDLE_MS = FOOTRON ? 15_000 : 45_000;
 /** Beat between reel entries, after the sequence has finished playing. */
 const REEL_HOLD_MS = 5_000;
-/** The reel runs a little brisk — nobody is waiting on it. */
-const REEL_SPEED = 1.15;
 
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -169,7 +167,10 @@ export default function App() {
 
   // --- the canvas -------------------------------------------------------------
 
-  const effectiveSpeed = auto ? speed * REEL_SPEED : speed;
+  // Clamped, not just multiplied: the reel's nudge on top of a phone's 2× would
+  // put the merge highlight back over 3 Hz, which is the one thing MAX_SPEED
+  // exists to prevent. See MAX_FLASH_HZ in lib/timeline.ts.
+  const effectiveSpeed = Math.min(MAX_SPEED, auto ? speed * REEL_SPEED : speed);
   const canvasRef = useCanvas(
     useCallback(
       (ctx, w, h) => {

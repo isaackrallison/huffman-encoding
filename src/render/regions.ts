@@ -24,6 +24,16 @@ export interface Regions {
   pad: number;
   /** Baseline the message text sits on, before its letters fall. */
   messageY: number;
+  /**
+   * The corridor a multi-line message may fill.
+   *
+   * The canvas has no idea the HUD exists — the title, the hint and the
+   * leaderboard are HTML panels sitting on top of it — so the one place that
+   * knows to stay out of their way is here. They are columns roughly an eighth
+   * of the wall wide at either edge, hence the inset; a page of prose run to the
+   * full width lands straight on top of both.
+   */
+  message: Rect;
   /** The tree grows upward into this box; its leaves sit on the bottom edge. */
   tree: Rect;
   /** Frequency stacks hang below the leaf row. */
@@ -64,11 +74,18 @@ export function regionsFor(w: number, h: number, leaves = 8): Regions {
   const asciiY = h * 0.76;
   const huffmanY = asciiY + ribbonH * 2.1;
 
+  // Clear of the codebook column on the left and the leaderboard on the right —
+  // the two widest panels, and wider than the title and hint above them — and
+  // starting below the stats line that sits across the top centre.
+  const messageX = w * 0.18;
+  const messageTop = h * 0.072;
+
   return {
     w,
     h,
     pad,
     messageY: h * 0.145,
+    message: { x: messageX, y: messageTop, w: w - messageX * 2, h: treeTop - messageTop - h * 0.03 },
     tree: { x: treeX, y: treeTop, w: treeW, h: leafRow - treeTop },
     histogram: { x: treeX, y: leafRow, w: treeW, h: h * 0.09 },
     ascii: { x: ribbonLeft, y: asciiY, w: ribbonRight - ribbonLeft, h: ribbonH },

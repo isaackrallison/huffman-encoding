@@ -39,7 +39,7 @@ the algorithm plus a renderer.
 
 ## Using it
 
-- **Pick a message** from the menu — words, sentences, or extremes. There is no
+- **Pick a message** from the menu — words, sentences, extremes, or a whole page. There is no
   typing anywhere: on the wall the picks live on a visitor's phone, and at a desk
   the same menu sits along the bottom, hidden on the wall by `.app.wall`. A free
   text field mostly drew names and hellos, which are short and all-distinct and
@@ -48,9 +48,28 @@ the algorithm plus a renderer.
 - Words with repeated letters compress hardest — `MISSISSIPPI`, `BOOKKEEPER`,
   `SENSELESSNESS`. The pangram barely compresses at all, which is itself worth
   seeing, and is why it's on the menu.
+- **The long ones** are both exactly 780 characters, which makes them a
+  controlled experiment: same input size, and the only thing that differs is the
+  alphabet.
+  - *Moby-Dick, page one* — 25 symbols, the space appearing 144 times and taking
+    the shortest code. 6,240 bits down to 3,235, with a codebook costing 249.
+    Every short pick makes the codebook look expensive; this is the one that
+    shows why nobody cares in practice.
+  - *Human mitochondrial DNA* — the revised Cambridge Reference Sequence
+    (NC_012920.1), bases 1–780, from NCBI. Real data, because the button makes a
+    factual claim. Four symbols, 6,240 bits down to 1,560, exactly 75% — and it
+    is the sharpest case on the menu, because the bases are **not** equally
+    common (C×249, G×107) and Huffman still gives all four a flat two-bit code.
+    A Huffman code is a whole number of bits, so there is nowhere for that skew
+    to go: it lands on precisely what a fixed-width code would have cost. The
+    contrast with `ABCDEFGH` in the reel is the point — that one is a balanced
+    tree because the letters *are* equal; this one is balanced anyway.
 - The picks are duplicated in two places by necessity — `PICK_GROUPS` in
   `src/lib/text.ts` and `PICK_GROUPS` in `footron/controls/lib/index.js` — because
   the phone panel is bundled from a different repo and cannot import from `src`.
+  `scripts/test-text.ts` reads the panel as text and fails if either long
+  message drifts between the two — a mutated copy of a DNA sequence would draw a
+  tree that looks completely correct.
 - **Best so far** on the right is the whole game: a target, not a contest. No
   timer, no rounds, no opponent, so there's never an empty lobby or a loser.
   In memory only — see [Nothing is persisted](#nothing-is-persisted).
@@ -183,6 +202,69 @@ Finally, add `"huffman"` to `[interactive].experiences` in
 `footron-data/tags.toml`. Without it the experience builds correctly and appears
 nowhere; the packager says so if it's missing.
 
+### Long messages
+
+A page is 780 characters against a word's eleven, and three parts of the scene
+were written on the assumption that you could draw every character:
+
+- the **headline** set one centred row of glyphs — a page that way is either a
+  kilometre wide or two pixels tall. It now wraps into a block of up to six lines
+  at the largest size that fits the corridor between the codebook and the
+  leaderboard (`Regions.message`), and prose gets real spaces where a single word
+  still prints `␣`.
+- the **ribbons** drew one rounded rect per bit — 6,240 of them for the ASCII bar
+  alone. Below two pixels a cell is narrower than its own corner radius, so each
+  character is drawn as one block with brightness standing in for how many of its
+  bits are 1s. Same picture, an eighth of the rectangles.
+- the **histogram** drew one cell per occurrence; past ~100 the cells are thinner
+  than the gaps and it reads as a smear, so it becomes a plain bar.
+
+The tree needs none of this: the alphabet is capped at 37 by `normalize`, so a
+page and a word produce trees of the same size. Only the message, the ribbons and
+the decode line scale with length.
+
+### The decode walk, and not flashing at anybody
+
+The walker re-reading the bitstream back into letters is the payoff — it is what
+shows the code isn't merely short but *unambiguous*. It is also the one part of
+the scene that has to answer to a safety constraint: the wall is 2.7 m across and
+visitors stand right in front of it, and the walker lights the path from root to
+leaf in accent. Large, high contrast, 3–60 Hz is what provokes photosensitive
+seizures, and `MAX_FLASH_HZ` (3, the WCAG 2.3.1 and Harding ceiling) is the
+budget everything has to fit inside.
+
+At the original 70 ms a bit the walk was fourteen decisions a second: too fast to
+follow a single branch, and well over the limit. It now runs at
+`DECODE_MS_PER_BIT` = **400 ms**, which buys back the full descent — and there are
+two modes, chosen per message by `isStepping`:
+
+- **stepping** — the marker glides down one edge at a time, the accent grows out
+  of the parent behind it, and the path resets at the end of each symbol. This is
+  *movement*, not blinking, and its rate is the bit rate, which `isStepping`
+  gates at `MAX_FLASH_HZ`.
+- **summarized** — the path is relit whole, from `Frame.lit`, which is
+  `Frame.decoded` quantized to `MAX_FLASH_HZ` against the wall clock so speeding
+  the sequence up cannot speed the flashing up with it.
+
+`DECODE_MS_MAX` (12 s) is what draws the line between them, and it is set so the
+line lands somewhere meaningful: 12 s at 400 ms a bit is 30 bits, so **every
+single word and every synthetic string on the menu gets the descent you can
+follow**, and sentences and pages get the sweep. `DECODE_MS_PER_BIT` is 400
+rather than the 334 the limit strictly allows so that the reel's 1.15× nudge
+still leaves the walk inside it — a demo loop that quietly lost the stepped
+descent would mean most visitors never saw it. `scripts/test-timeline.ts` asserts
+both: the invariant in whichever mode each message lands in, and that the words
+group in particular still steps at reel speed.
+
+`MAX_SPEED` is 2× (was 4×) for the same reason from the other direction: the
+build lights one pair per merge, so its rate is `speed / MERGE_MS` — 5.7 Hz at
+4×, 2.9 at 2×. Peak brightness came down alongside the rates (`HOT_FILL`,
+`HOT_GLOW`, `ARM_GLOW` in `render/scene.ts`), since rate is only half of what
+makes a flash a flash; the other half is the size of the luminance step.
+
+None of this is behind `prefers-reduced-motion`. The wall is one kiosk profile
+with nobody's preferences in it, so the safe version has to be the only version.
+
 ### The phone
 
 The wall has no keyboard, so `footron/controls/lib/index.js` — a React panel
@@ -199,7 +281,7 @@ The protocol is documented in a block comment on **both** sides
 { type: "submit", value: "<text>" }         build the code for this text
 { type: "random" }                          a random word
 { type: "demo", action: "play" | "stop" }   the attract reel
-{ type: "speed", value: 0.25…4 }            merge animation speed
+{ type: "speed", value: 0.25…2 }            merge animation speed
 { type: "replay" }                          run the decode walk again
 ```
 

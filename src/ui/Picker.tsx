@@ -27,13 +27,13 @@ export default function Picker({
           <div className="picker-chips">
             {group.items.map((item) => (
               <button
-                key={item}
+                key={item.label}
                 type="button"
-                className={item === current ? 'chip on' : 'chip'}
-                aria-pressed={item === current}
-                onClick={() => onSubmit(item)}
+                className={item.text === current ? 'chip on' : 'chip'}
+                aria-pressed={item.text === current}
+                onClick={() => onSubmit(item.text)}
               >
-                {item}
+                {item.label}
               </button>
             ))}
           </div>

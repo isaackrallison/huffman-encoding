@@ -53,5 +53,9 @@ export function letterColors(ranked: { symbol: string }[]): Map<string, string> 
 /** `#rrggbb` at `alpha`, for glows and fills without a second palette. */
 export function alpha(hex: string, a: number): string {
   const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+  // Clamped rather than trusted: callers scale alpha by animation factors, and
+  // canvas silently drops a fill whose rgba() string is out of range — which
+  // shows up as a mark that vanishes at exactly its brightest moment.
+  const c = Math.min(1, Math.max(0, a));
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${c})`;
 }

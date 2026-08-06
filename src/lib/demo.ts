@@ -46,7 +46,7 @@ export const REEL: DemoEntry[] = [
   },
   {
     text: 'GATTACAGATTACA',
-    caption: 'DNA has an alphabet of four, so seven of ASCII’s eight bits are wasted on every base. Huffman gets it under two.',
+    caption: 'DNA has an alphabet of four, so six of ASCII’s eight bits are wasted on every base. Huffman gets it under two.',
     savedRange: [0.7, 0.8],
   },
   {

@@ -7,15 +7,21 @@
 
 import { buildHuffman } from '../src/lib/huffman.ts';
 import {
+  DECODE_MS_MAX,
   GATHER_MS,
+  MAX_FLASH_HZ,
   MERGE_MS,
   decodeDuration,
   ease,
   frameAt,
+  isStepping,
   phaseBoundaries,
   totalDuration,
   type Phase,
 } from '../src/lib/timeline.ts';
+import { REEL_SPEED } from '../src/config.ts';
+import { MAX_SPEED } from '../src/lib/footron.ts';
+import { PICK_GROUPS } from '../src/lib/text.ts';
 import { check, done } from './check.ts';
 
 const h = buildHuffman('MISSISSIPPI');
@@ -73,8 +79,10 @@ const h = buildHuffman('MISSISSIPPI');
 {
   check('negative time clamps to the start', frameAt(-9999, h).phase === 'gather' && frameAt(-9999, h).t === 0);
   const long = buildHuffman('THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG AND THEN SOME MORE');
-  // A 300-bit message decoded at 70ms a bit would outlast the visitor's slot.
-  check('long messages cap the decode walk', decodeDuration(long) <= 7000, `${decodeDuration(long)}ms`);
+  // A 300-bit message walked at DECODE_MS_PER_BIT would outlast the visitor's
+  // slot, so the walk is capped — which is also what puts a message this long
+  // into the summarized mode rather than the stepped one.
+  check('long messages cap the decode walk', decodeDuration(long) <= DECODE_MS_MAX, `${decodeDuration(long)}ms`);
   check('and still finish inside a Footron lifetime', totalDuration(long) < 240_000);
 }
 
@@ -99,6 +107,114 @@ const h = buildHuffman('MISSISSIPPI');
   check('a message with no merges has a zero-length build',
     soloBounds[1].at === soloBounds[2].at);
   check('and the canvas never reports building it', frameAt(soloBounds[1].at, solo).phase !== 'build');
+}
+
+// --- the flash limit -------------------------------------------------------
+//
+// A safety assertion, not a cosmetic one. The decode walker lights the path from
+// the root down to a leaf in accent: metres of bright line and a filled tile, on
+// a 2.7m screen at a viewing distance of about one. Large, high-contrast and
+// 3–60 Hz is what provokes photosensitive seizures.
+//
+// There are two walk modes and the limit has to hold in both, so the invariant
+// is stated once and checked whichever way a given message goes:
+//
+//   stepping   the path grows one edge per bit and resets once per symbol, so
+//              its rate is the bit rate — which is what `isStepping` gates.
+//   summarized the path is relit whole, from `lit`, which is quantized.
+//
+// Checked against the wall clock and at the speeds the wall can actually run —
+// including the reel's nudge, since a limit a speed control can lift is not a
+// limit.
+{
+  const longest = PICK_GROUPS.flatMap((g) => g.items).reduce((a, b) =>
+    b.text.length > a.text.length ? b : a
+  );
+  const minGapMs = 1000 / MAX_FLASH_HZ;
+
+  for (const text of ['BANANA', 'MISSISSIPPI', 'TO BE OR NOT TO BE', longest.text]) {
+    const m = buildHuffman(text);
+    const name = text.length > 20 ? `${text.length} chars` : text;
+
+    for (const speed of [1, REEL_SPEED, MAX_SPEED]) {
+      const label = `${name} at ${speed}×`;
+
+      if (isStepping(m, speed)) {
+        // Every frame of the phase must agree with the mode the message was
+        // classified into, or the renderer draws one and the limit guards the
+        // other.
+        const disagrees = [];
+        for (let ms = 0; ms <= totalDuration(m) / speed; ms += 7) {
+          const f = frameAt(ms, m, speed);
+          if (f.phase === 'decode' && !f.stepping) disagrees.push(ms);
+        }
+        check(`${label} steps, and every frame says so`, disagrees.length === 0);
+
+        const rate = m.encoded.length / (decodeDuration(m) / speed / 1000);
+        check(
+          `${label} steps through ${rate.toFixed(2)} bits a second, under ${MAX_FLASH_HZ}`,
+          rate <= MAX_FLASH_HZ
+        );
+      } else {
+        // Measured as the shortest gap between two relights, not as a count over
+        // the whole phase: a ten-bit message decodes in well under a second, and
+        // a rate averaged over a window shorter than one tick says nothing about
+        // whether two flashes landed on top of each other.
+        let gap = Infinity;
+        let prev = -1;
+        let prevAt = -Infinity;
+        // One-millisecond steps of real time: sampling coarser than the wall
+        // refreshes could step straight over a flash and call it clean.
+        for (let ms = 0; ms <= totalDuration(m) / speed; ms++) {
+          const f = frameAt(ms, m, speed);
+          if (f.phase !== 'decode') continue;
+          if (prev === -1) {
+            prev = f.lit;
+            continue;
+          }
+          if (f.lit !== prev) {
+            gap = Math.min(gap, ms - prevAt);
+            prev = f.lit;
+            prevAt = ms;
+          }
+        }
+        check(
+          `${label} summarizes, never relighting twice inside ${minGapMs.toFixed(0)}ms`,
+          // Sampled on integer milliseconds, so a gap of exactly 1000/3 reads as 333.
+          gap >= Math.floor(minGapMs),
+          gap === Infinity ? 'never relights' : `${gap.toFixed(0)}ms`
+        );
+      }
+    }
+  }
+
+  // The merge highlight is capped by the speed ceiling instead: one arm-and-fade
+  // per merge, so its rate is exactly speed/MERGE_MS.
+  check(
+    `the build cannot be driven past ${MAX_FLASH_HZ} Hz either`,
+    (MAX_SPEED * 1000) / MERGE_MS <= MAX_FLASH_HZ,
+    `${((MAX_SPEED * 1000) / MERGE_MS).toFixed(1)} Hz at ${MAX_SPEED}×`
+  );
+}
+
+// --- the two walk modes ----------------------------------------------------
+{
+  // The line the exhibit is meant to draw: every single word gets the descent
+  // you can follow, and it survives the reel's nudge. If a tuning change moves
+  // DECODE_MS_PER_BIT or DECODE_MS_MAX, this is what notices.
+  const words = PICK_GROUPS.find((g) => g.label === 'words')!;
+  for (const { label, text } of words.items) {
+    const m = buildHuffman(text);
+    check(`"${label}" is walked bit by bit, even in the reel`, isStepping(m, REEL_SPEED));
+  }
+
+  // …and the long ones cannot be, which is the whole reason there are two modes.
+  const page = PICK_GROUPS.flatMap((g) => g.items).find((p) => p.text.length > 200)!;
+  const m = buildHuffman(page.text);
+  check('a page is too fast to walk, and says so', !isStepping(m, 1),
+    `${(m.encoded.length / (decodeDuration(m) / 1000)).toFixed(0)} bits/s`);
+  check('and its fractional position still runs the full length',
+    frameAt(totalDuration(m) - 1, m).bit > m.encoded.length - 2);
 }
 
 // --- easing ----------------------------------------------------------------

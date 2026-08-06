@@ -24,9 +24,17 @@
 import { useEffect, useRef } from 'react';
 import { Messaging } from '@footron/messaging';
 
-/** Bounds on the animation-speed multiplier. Below this it stalls; above it, it blurs. */
+/**
+ * Bounds on the animation-speed multiplier. Below this it stalls.
+ *
+ * The ceiling is a safety limit rather than a legibility one. Each merge lights
+ * its pair once, so the build flashes at 1/MERGE_MS — 1.4 Hz at speed 1, and
+ * 5.7 Hz at the 4× this used to allow, which is inside the band that triggers
+ * photosensitive seizures on a screen this size. 2× holds it under 3 Hz, the
+ * ceiling in WCAG 2.3.1. See MAX_FLASH_HZ in lib/timeline.ts.
+ */
 export const MIN_SPEED = 0.25;
-export const MAX_SPEED = 4;
+export const MAX_SPEED = 2;
 
 export interface FootronHandlers {
   onSubmit: (raw: string) => void;

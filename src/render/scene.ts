@@ -22,6 +22,7 @@ import {
 import { forestAt, layoutForest, type Point } from '../lib/treeLayout.ts';
 import {
   ACCENT,
+  BG,
   BRANCH,
   BRANCH_HOT,
   INK,
@@ -42,6 +43,26 @@ const SANS = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 /** Radius of the smallest branch node; heavier nodes grow from here. */
 const NODE_MIN_R = 9;
 const NODE_MAX_R = 30;
+
+/**
+ * How bright the moving highlights are allowed to get.
+ *
+ * The wall is 2.7 metres across and a visitor stands close enough to it that a
+ * lit root-to-leaf path fills a good part of their field of view. Rate is
+ * handled upstream — nothing relights faster than MAX_FLASH_HZ — but rate is
+ * only half of it: what makes a flash a flash is the size of the luminance step,
+ * and a tile going from 22% to 95% fill against a near-black background is a
+ * large one. These ceilings keep the same reading (lit path, armed pair, calm
+ * everything else) at a fraction of the swing.
+ *
+ * Deliberately not a `prefers-reduced-motion` branch. The wall is one kiosk
+ * profile with nobody's preferences in it, so the safe version has to be the
+ * only version rather than the one you opt into.
+ */
+const HOT_FILL = 0.62;
+const HOT_GLOW = 14;
+/** Peak of the armed-pair highlight, as a fraction of what it used to reach. */
+const ARM_GLOW = 0.7;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -100,6 +121,134 @@ function visibleNodes(h: Huffman, frame: Frame): Set<number> {
 // pieces
 // ---------------------------------------------------------------------------
 
+/**
+ * How the headline is set: one big line for a word, a wrapped block for a page.
+ *
+ * A single centred row works up to a sentence and then stops — a page of prose
+ * on one line is either a kilometre wide or two pixels tall. So the message is
+ * laid out as a paragraph whenever it needs to be, at the largest size that
+ * still fits the band above the tree.
+ */
+interface MessageLayout {
+  lines: string[];
+  /** Index into the message where each line starts, so a glyph knows its column. */
+  starts: number[];
+  size: number;
+  cw: number;
+  lineH: number;
+  /** Baseline of the first line. */
+  top: number;
+  /** Left edge of each line, so short messages stay centred. */
+  lefts: number[];
+}
+
+/** Lines above the tree. Past this the headline is competing with the tree for the wall. */
+const MAX_MESSAGE_LINES = 6;
+/**
+ * How many letters may be in flight during `gather`.
+ *
+ * The fall is a texture, not a census — nobody counts the glyphs raining into
+ * the stacks. A page would put 800 of them in the air, which costs a frame's
+ * budget to say exactly what 160 evenly sampled ones say. The stacks still fill
+ * to their true counts; only the animated copies are sampled.
+ */
+const MAX_FALLING = 160;
+
+/** Greedy monospace wrap, breaking mid-word only for text that has no spaces. */
+function wrapText(text: string, perLine: number): { lines: string[]; starts: number[] } {
+  const lines: string[] = [];
+  const starts: number[] = [];
+  let at = 0;
+
+  while (at < text.length) {
+    if (text.length - at <= perLine) {
+      starts.push(at);
+      lines.push(text.slice(at));
+      break;
+    }
+    // Break on the last space that fits; if there is none, break flush.
+    const window = text.slice(at, at + perLine + 1);
+    const space = window.lastIndexOf(' ');
+    const cut = space > 0 ? space : perLine;
+    starts.push(at);
+    lines.push(text.slice(at, at + cut));
+    at += cut;
+    // The space we broke on belongs to neither line.
+    if (text[at] === ' ') at += 1;
+  }
+
+  return { lines, starts };
+}
+
+/**
+ * Laying out a page costs a wrap per candidate size, which is not something to
+ * repeat sixty times a second for a headline that only changes when the message
+ * or the window does. Keyed on exactly those.
+ */
+let messageCache: { key: string; layout: MessageLayout } | null = null;
+
+function messageLayout(R: Regions, text: string): MessageLayout {
+  const key = `${R.w}×${R.h}|${text}`;
+  if (messageCache?.key === key) return messageCache.layout;
+
+  const { x: bandX, y: bandTop, w: bandW, h: bandH } = R.message;
+  const maxSize = R.h * 0.052;
+
+  let best: MessageLayout | null = null;
+  for (let size = maxSize; size >= 13; size *= 0.94) {
+    const cw = size * 0.66;
+    const lineH = size * 1.36;
+    const perLine = Math.max(1, Math.floor(bandW / cw));
+    const { lines, starts } = wrapText(text, perLine);
+    if (lines.length > MAX_MESSAGE_LINES || lines.length * lineH > bandH) continue;
+
+    const blockH = lines.length * lineH;
+    // One line keeps the baseline the rest of the scene was composed around; a
+    // block grows from the same optical centre instead.
+    const top =
+      lines.length === 1 ? R.messageY : Math.max(bandTop + lineH / 2, R.messageY - blockH / 2 + lineH / 2);
+    best = {
+      lines,
+      starts,
+      size,
+      cw,
+      lineH,
+      top,
+      lefts: lines.map((l) => bandX + bandW / 2 - (l.length * cw) / 2),
+    };
+    break;
+  }
+
+  // Longer than six lines will hold at a size anyone can read from across a
+  // hall — so the headline stops being the whole message and becomes its
+  // opening, ending in an ellipsis. Nothing downstream is truncated: the tree,
+  // the ribbons and the counts are all still built from every character. This is
+  // the one place that shows a sample, because it is the one place where showing
+  // everything would mean showing it at two pixels tall.
+  if (!best) {
+    const size = 13;
+    const cw = size * 0.66;
+    const lineH = size * 1.36;
+    const perLine = Math.max(1, Math.floor(bandW / cw));
+    const rows = Math.max(1, Math.min(MAX_MESSAGE_LINES, Math.floor(bandH / lineH)));
+    const { lines, starts } = wrapText(text, perLine);
+    const kept = lines.slice(0, rows);
+    kept[kept.length - 1] = `${kept[kept.length - 1].slice(0, perLine - 1)}…`;
+    best = {
+      lines: kept,
+      starts: starts.slice(0, rows),
+      size,
+      cw,
+      lineH,
+      top: Math.max(bandTop + lineH / 2, R.messageY - (kept.length * lineH) / 2 + lineH / 2),
+      lefts: kept.map((l) => bandX + bandW / 2 - (l.length * cw) / 2),
+    };
+  }
+
+  messageCache = { key, layout: best };
+  return best;
+}
+
 function drawMessage(
   ctx: CanvasRenderingContext2D,
   R: Regions,
@@ -108,39 +257,53 @@ function drawMessage(
   colors: Map<string, string>,
   pos: Map<number, Point>
 ): void {
-  const size = Math.min(R.h * 0.052, (R.w * 0.62) / Math.max(10, h.text.length) * 1.4);
-  ctx.font = `700 ${size}px ${MONO}`;
+  const L = messageLayout(R, h.text);
+  ctx.font = `700 ${L.size}px ${MONO}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const chars = [...h.text];
-  const cw = size * 0.66;
-  const x0 = R.w / 2 - (chars.length * cw) / 2 + cw / 2;
-
-  // The headline stays put — it is what the visitor typed, and it has to remain
+  // The headline stays put — it is what the visitor sent, and it has to remain
   // readable while its own letters are also falling into the histogram.
   const leafByStr = new Map(leavesOf(h.root).map((l) => [l.symbol, l]));
+  const total = h.text.length;
+  const stride = Math.max(1, Math.ceil(total / MAX_FALLING));
 
-  chars.forEach((ch, i) => {
-    const x = x0 + i * cw;
-    ctx.fillStyle = alpha(colors.get(ch) ?? INK, frame.phase === 'gather' ? 0.95 : 0.45);
-    ctx.fillText(displaySymbol(ch), x, R.messageY);
+  /**
+   * A word's headline prints its spaces as `␣`, which is how the exhibit says
+   * "space is a character too, and it gets a code like any other". A paragraph
+   * printed that way is a hedge of underscores you cannot read a sentence
+   * through — and the lesson is already carried by the tile, the codebook and
+   * the falling glyphs, all of which keep the `␣`. So prose gets real spaces.
+   */
+  const showBlanks = L.lines.length === 1;
 
-    if (frame.phase !== 'gather') return;
-    // A copy of each letter falls into its stack, staggered so the message
-    // drains left to right rather than collapsing all at once.
-    const leaf = leafByStr.get(ch);
-    const target = leaf && pos.get(leaf.id);
-    if (!target) return;
-    const stagger = chars.length > 1 ? (i / (chars.length - 1)) * 0.35 : 0;
-    const t = ease(Math.min(1, Math.max(0, (frame.t - stagger) / 0.65)));
-    if (t <= 0) return;
-    const fy = lerp(R.messageY, R.histogram.y + R.histogram.h * 0.55, t);
-    const fx = lerp(x, target.x, t);
-    ctx.fillStyle = alpha(colors.get(ch) ?? INK, 0.9 * (1 - t * 0.6));
-    ctx.font = `700 ${size * (1 - 0.35 * t)}px ${MONO}`;
-    ctx.fillText(displaySymbol(ch), fx, fy);
-    ctx.font = `700 ${size}px ${MONO}`;
+  L.lines.forEach((line, row) => {
+    const y = L.top + row * L.lineH;
+    const x0 = L.lefts[row] + L.cw / 2;
+
+    [...line].forEach((ch, col) => {
+      const x = x0 + col * L.cw;
+      ctx.fillStyle = alpha(colors.get(ch) ?? INK, frame.phase === 'gather' ? 0.95 : 0.45);
+      ctx.fillText(showBlanks ? displaySymbol(ch) : ch, x, y);
+
+      if (frame.phase !== 'gather') return;
+      const i = L.starts[row] + col;
+      if (i % stride !== 0) return;
+      // A copy of the letter falls into its stack, staggered so the message
+      // drains from the start rather than collapsing all at once.
+      const leaf = leafByStr.get(ch);
+      const target = leaf && pos.get(leaf.id);
+      if (!target) return;
+      const stagger = total > 1 ? (i / (total - 1)) * 0.35 : 0;
+      const t = ease(Math.min(1, Math.max(0, (frame.t - stagger) / 0.65)));
+      if (t <= 0) return;
+      const fy = lerp(y, R.histogram.y + R.histogram.h * 0.55, t);
+      const fx = lerp(x, target.x, t);
+      ctx.fillStyle = alpha(colors.get(ch) ?? INK, 0.9 * (1 - t * 0.6));
+      ctx.font = `700 ${L.size * (1 - 0.35 * t)}px ${MONO}`;
+      ctx.fillText(displaySymbol(ch), fx, fy);
+      ctx.font = `700 ${L.size}px ${MONO}`;
+    });
   });
 }
 
@@ -172,16 +335,29 @@ function drawHistogram(
   const top = R.histogram.y + tile.h / 2 + 8;
   const cellH = Math.min((R.histogram.y + R.histogram.h - top) / Math.max(1, maxCount), 15);
 
+  // Past a hundred-odd occurrences the individual cells are thinner than the gap
+  // between them and the stack reads as a dashed smear. At that point it stops
+  // pretending to be countable and becomes what it now is: a bar.
+  const countable = cellH >= 3;
+
   for (const leaf of leaves) {
     const p = pos.get(leaf.id);
     if (!p) continue;
     const color = colors.get(leaf.symbol)!;
     // During `gather` the stack fills as the falling letters arrive.
     const filled = frame.phase === 'gather' ? Math.round(ease(frame.t) * leaf.weight) : leaf.weight;
-    for (let i = 0; i < filled; i++) {
-      ctx.fillStyle = alpha(color, 0.8 - Math.min(0.4, i * 0.03));
-      roundRect(ctx, p.x, top + i * cellH + cellH / 2, barW, cellH * 0.74, 2);
-      ctx.fill();
+    if (!countable) {
+      if (filled > 0) {
+        ctx.fillStyle = alpha(color, 0.62);
+        roundRect(ctx, p.x, top + (filled * cellH) / 2, barW, filled * cellH, 2);
+        ctx.fill();
+      }
+    } else {
+      for (let i = 0; i < filled; i++) {
+        ctx.fillStyle = alpha(color, 0.8 - Math.min(0.4, i * 0.03));
+        roundRect(ctx, p.x, top + i * cellH + cellH / 2, barW, cellH * 0.74, 2);
+        ctx.fill();
+      }
     }
     if (filled > 0) {
       ctx.font = `600 ${Math.max(10, R.h * 0.014)}px ${MONO}`;
@@ -206,8 +382,9 @@ function drawTree(
   frame: Frame,
   colors: Map<string, string>,
   pos: Map<number, Point>,
-  hotPath: Set<number>
+  walk: Walker
 ): void {
+  const hotPath = walk.path;
   const live = visibleNodes(h, frame);
   const total = h.root.weight;
   const leaves = leavesOf(h.root);
@@ -220,7 +397,10 @@ function drawTree(
    * parent grows over them, and goes out. One thing moving, in one place.
    */
   const armed = new Set(merging ? [merging.left, merging.right] : []);
-  const armGlow = merging ? 0.35 + 0.65 * ease(Math.min(1, frame.stepT * 2.2)) : 0;
+  // Ramps up over the first half of the merge and holds. A ramp reads as "this
+  // pair, now" without the abrupt on/off that a pulse would put on the wall
+  // once per merge.
+  const armGlow = merging ? ARM_GLOW * (0.5 + 0.5 * ease(Math.min(1, frame.stepT * 2.2))) : 0;
 
   // --- edges, behind everything ---
   for (const [id, node] of h.nodes) {
@@ -245,9 +425,21 @@ function drawTree(
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(cx, cy);
-      ctx.strokeStyle = hot ? ACCENT : alpha(BRANCH_HOT, 0.32 * born);
-      ctx.lineWidth = hot ? 3.5 : 1.6;
+      ctx.strokeStyle = hot ? alpha(ACCENT, 0.8) : alpha(BRANCH_HOT, 0.32 * born);
+      ctx.lineWidth = hot ? 2.6 : 1.6;
       ctx.stroke();
+
+      // The edge the walker is on right now, lit only as far as it has got —
+      // the accent grows out of the parent instead of the whole edge snapping
+      // on. This is the movement: one line extending, sixty times a second.
+      if (walk.edge && walk.edge.from === id && walk.edge.to === child.id) {
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(lerp(p.x, cx, walk.edge.t), lerp(p.y, cy, walk.edge.t));
+        ctx.strokeStyle = alpha(ACCENT, 0.8);
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      }
 
       if (!showBits || born < 1) continue;
       // The bit that names this edge, set a little to the side of it. The offset
@@ -287,10 +479,10 @@ function drawTree(
 
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    ctx.fillStyle = hot ? alpha(ACCENT, 0.28) : 'rgba(12, 16, 32, 0.92)';
+    ctx.fillStyle = hot ? alpha(ACCENT, 0.2) : 'rgba(12, 16, 32, 0.92)';
     ctx.fill();
-    ctx.strokeStyle = hot || arm > 0 ? ACCENT : alpha(BRANCH_HOT, 0.55);
-    ctx.lineWidth = hot || arm > 0 ? 2.5 : 1.4;
+    ctx.strokeStyle = hot || arm > 0 ? alpha(ACCENT, 0.85) : alpha(BRANCH_HOT, 0.55);
+    ctx.lineWidth = hot || arm > 0 ? 2.2 : 1.4;
     ctx.stroke();
 
     ctx.font = `600 ${Math.max(10, r * 0.82)}px ${MONO}`;
@@ -318,23 +510,48 @@ function drawTree(
     }
 
     ctx.save();
-    ctx.shadowColor = alpha(color, hot || arm > 0 ? 0.85 : 0.35);
-    ctx.shadowBlur = hot ? 26 : 12 + 14 * arm;
+    ctx.shadowColor = alpha(color, hot || arm > 0 ? 0.6 : 0.35);
+    ctx.shadowBlur = hot ? HOT_GLOW : 12 + 8 * arm;
     roundRect(ctx, p.x, p.y, tileW * pop, tileH * pop, 8);
-    ctx.fillStyle = alpha(color, hot ? 0.95 : 0.22 + 0.28 * arm);
+    ctx.fillStyle = alpha(color, hot ? HOT_FILL : 0.22 + 0.2 * arm);
     ctx.fill();
     ctx.restore();
 
     roundRect(ctx, p.x, p.y, tileW * pop, tileH * pop, 8);
-    ctx.strokeStyle = alpha(color, hot ? 1 : 0.7 + 0.3 * arm);
-    ctx.lineWidth = hot || arm > 0 ? 2.5 : 1.5;
+    ctx.strokeStyle = alpha(color, hot ? 0.95 : 0.7 + 0.25 * arm);
+    ctx.lineWidth = hot || arm > 0 ? 2.2 : 1.5;
     ctx.stroke();
 
     ctx.font = `700 ${tileH * 0.56}px ${MONO}`;
-    ctx.fillStyle = hot ? '#06070f' : color;
+    // The lit tile keeps dark type: at HOT_FILL the fill is light enough to
+    // carry it, and swapping the glyph's colour with the tile's is what made the
+    // highlight read as a flash rather than as a spotlight.
+    ctx.fillStyle = hot ? BG : color;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(displaySymbol(leaf.symbol), p.x, p.y);
+  }
+
+  // --- the walker ---
+  //
+  // Last, so it rides over the nodes it is passing. One small mark moving
+  // continuously down an edge is what "follow the bits" looks like; it is also
+  // the safest thing on the wall, since nothing about it switches on or off.
+  if (walk.edge) {
+    const from = pos.get(walk.edge.from);
+    const to = pos.get(walk.edge.to);
+    if (from && to) {
+      const x = lerp(from.x, to.x, walk.edge.t);
+      const y = lerp(from.y, to.y, walk.edge.t);
+      ctx.save();
+      ctx.shadowColor = alpha(ACCENT, 0.6);
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = ACCENT;
+      ctx.fill();
+      ctx.restore();
+    }
   }
 }
 
@@ -355,6 +572,27 @@ function drawRibbon(
   const gap = cellW > 6 ? 1.5 : 0;
   let i = 0;
   const limit = Math.floor(reveal * runs.reduce((n, r) => n + r.bits.length, 0));
+
+  // A page of prose is six thousand ASCII bits. Below about two pixels a cell is
+  // narrower than the rounding on its own corners — there is no 0 or 1 left to
+  // see — so each character is drawn as one block instead of eight, brightness
+  // standing in for how many of its bits are 1s. Same picture, an eighth of the
+  // rectangles, and the length comparison the ribbons exist for is untouched.
+  if (cellW < 2) {
+    for (const run of runs) {
+      if (i >= limit) return;
+      const color = colors.get(run.symbol) ?? INK;
+      const ones = [...run.bits].filter((b) => b === '1').length;
+      const shown = Math.min(run.bits.length, limit - i);
+      const lit = i + run.bits.length <= litUpTo;
+      ctx.fillStyle = alpha(color, (0.3 + 0.45 * (ones / run.bits.length)) * (lit ? 1.35 : 1));
+      ctx.beginPath();
+      ctx.rect(rect.x + i * cellW, rect.y, Math.max(0.6, shown * cellW), rect.h);
+      ctx.fill();
+      i += run.bits.length;
+    }
+    return;
+  }
 
   for (const run of runs) {
     const color = colors.get(run.symbol) ?? INK;
@@ -531,43 +769,92 @@ function drawDecoded(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
 
-  let x = R.huffman.x;
+  const step = size * 0.62;
   label(ctx, 'DECODED', R.huffman.x, R.decodeY - size * 1.15, Math.max(10, R.h * 0.013));
-  for (const ch of out) {
+
+  // One line, running off the right of the wall for anything longer than a
+  // sentence — so it scrolls like a teletype and shows the tail the walker is
+  // producing now, which is the part with the caret on it. A leading ellipsis
+  // says the letters kept going back that way.
+  const room = Math.floor((R.w - R.pad - R.huffman.x) / step);
+  const overrun = out.length > room;
+  const shown = overrun ? out.slice(out.length - room + 1) : out;
+
+  let x = R.huffman.x;
+  if (overrun) {
+    ctx.fillStyle = alpha(INK_MUTED, 0.7);
+    ctx.fillText('…', x, R.decodeY);
+    x += step;
+  }
+  for (const ch of shown) {
     ctx.fillStyle = colors.get(ch) ?? INK;
     ctx.fillText(displaySymbol(ch), x, R.decodeY);
-    x += size * 0.62;
+    x += step;
   }
   if (frame.phase === 'decode') {
     // A caret at the write head, blinking off the unscaled clock so it keeps a
     // steady rhythm no matter what speed the merges are running at.
-    ctx.fillStyle = alpha(ACCENT, 0.4 + 0.6 * Math.abs(Math.sin(frame.elapsed / 260)));
+    ctx.fillStyle = alpha(ACCENT, 0.5 + 0.5 * Math.abs(Math.sin(frame.elapsed / 420)));
     ctx.fillRect(x, R.decodeY - size * 0.55, size * 0.5, size * 0.1);
   }
 }
 
 /**
- * Nodes on the path the decode walker is currently descending: everything from
- * the root down to wherever it has got to inside the symbol it is reading.
+ * Where the decode walker is.
+ *
+ * Two shapes of answer, chosen by `Frame.stepping` (see lib/timeline.ts). When
+ * the bits are slow enough to follow, this reports the descent in progress — the
+ * edges already taken for the symbol being read, and how far down the next one
+ * the walker has got, so the tree can show it *moving* rather than blinking from
+ * one finished path to the next. When they are not, it reports the last
+ * completed path, relit no faster than MAX_FLASH_HZ.
  */
-function hotPathAt(h: Huffman, frame: Frame): Set<number> {
-  if (frame.phase !== 'decode' || h.root.kind !== 'branch') return new Set();
+interface Walker {
+  /** Nodes lit right now: the root, and everything descended through since. */
+  path: Set<number>;
+  /** The edge being travelled, and how far along it the marker sits. */
+  edge?: { from: number; to: number; t: number };
+  /** The leaf just arrived at, if the walker is sitting on one. */
+  leaf?: number;
+}
+
+const EMPTY_WALK: Walker = { path: new Set() };
+
+function walkerAt(h: Huffman, frame: Frame): Walker {
+  if (frame.phase !== 'decode' || h.root.kind !== 'branch') return EMPTY_WALK;
+
+  // How many bits have been fully consumed, and how far into the next one.
+  const done = frame.stepping ? Math.floor(frame.bit) : frame.lit;
+  const into = frame.stepping ? frame.bit - done : 0;
 
   let path = [h.root.id];
   let node: HuffNode = h.root;
-  for (let i = 0; i < frame.decoded; i++) {
+  for (let i = 0; i < done; i++) {
     node = h.encoded[i] === '0' ? (node as Branch).left : (node as Branch).right;
     path.push(node.id);
     if (node.kind === 'leaf') {
       // The symbol is complete. Its path stays lit while it is the newest thing
       // the walker produced, and only clears once the next bit arrives — so
       // every letter gets at least one frame showing the route that spelled it.
-      if (i === frame.decoded - 1) break;
+      if (i === done - 1) break;
       path = [h.root.id];
       node = h.root;
     }
   }
-  return new Set(path);
+
+  const walk: Walker = { path: new Set(path) };
+  if (node.kind === 'leaf' && path.length > 1) walk.leaf = node.id;
+
+  // The bit in flight: the marker is somewhere along the edge it names. A leaf
+  // is the end of a symbol, so the walker restarts from the root for this one.
+  if (frame.stepping && done < h.encoded.length) {
+    const from = node.kind === 'leaf' ? h.root : node;
+    const next = h.encoded[done] === '0' ? from.left : from.right;
+    walk.edge = { from: from.id, to: next.id, t: into };
+    if (node.kind === 'leaf') walk.path = new Set([h.root.id]);
+  }
+
+  return walk;
 }
 
 // ---------------------------------------------------------------------------
@@ -585,11 +872,11 @@ export function draw(
   const R = regionsFor(w, h, huff.counts.length);
   const colors = letterColors(huff.counts);
   const pos = positionsAt(huff, frame, R.tree);
-  const hot = hotPathAt(huff, frame);
+  const walk = walkerAt(huff, frame);
 
   drawMessage(ctx, R, huff, frame, colors, pos);
   drawHistogram(ctx, R, huff, frame, colors, pos);
-  drawTree(ctx, R, huff, frame, colors, pos, hot);
+  drawTree(ctx, R, huff, frame, colors, pos, walk);
   drawRibbons(ctx, R, huff, frame, colors);
   drawDecoded(ctx, R, huff, frame, colors);
 }
