@@ -1,0 +1,430 @@
+/*
+ * Chrome around the canvas.
+ *
+ * Dark, glass-panelled, monospace-labelled — the house idiom shared with the
+ * other Footron experiences, so the wall doesn't change character between
+ * exhibits. No light mode: the wall has exactly one.
+ *
+ * Sizes are `clamp()`-ed against viewport width rather than fixed, because this
+ * runs at 2736 × 1216 on the wall and in whatever a browser window happens to be
+ * on a desk.
+ */
+
+:root {
+  --bg: #06070f;
+  --ink: #eceef8;
+  --ink-muted: #8a90ad;
+  --ink-dim: #5a6280;
+  --accent: #7dd3fc;
+  --panel: rgba(13, 16, 32, 0.72);
+  --panel-border: rgba(255, 255, 255, 0.11);
+  --sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --pad: clamp(16px, 1.3vw, 30px);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  overflow: hidden;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.app > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* Section heads, shared by every panel. */
+.panel h2,
+.hint,
+.caption {
+  font-family: var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.panel {
+  position: absolute;
+  padding: clamp(12px, 0.85vw, 20px);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  backdrop-filter: blur(12px);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+  pointer-events: none;
+}
+
+.panel.shown {
+  opacity: 1;
+}
+
+.panel h2 {
+  font-size: clamp(9px, 0.4vw, 12px);
+  font-weight: 600;
+  color: var(--ink-dim);
+  margin-bottom: 0.7em;
+}
+
+.panel ol {
+  list-style: none;
+}
+
+/* ---------- title & hint ---------- */
+
+.title {
+  position: absolute;
+  top: var(--pad);
+  left: var(--pad);
+  max-width: min(34ch, 26vw);
+  pointer-events: none;
+}
+
+.title h1 {
+  font-size: clamp(15px, 0.95vw, 22px);
+  font-weight: 700;
+  letter-spacing: 0.42em;
+  text-shadow: 0 0 20px rgba(125, 211, 252, 0.4);
+}
+
+.title p {
+  margin-top: 0.5em;
+  font-size: clamp(11px, 0.55vw, 15px);
+  line-height: 1.5;
+  color: var(--ink-muted);
+  text-transform: none;
+  letter-spacing: 0;
+  font-family: var(--sans);
+}
+
+.hint {
+  position: absolute;
+  top: var(--pad);
+  right: var(--pad);
+  max-width: min(34ch, 26vw);
+  text-align: right;
+  font-size: clamp(9px, 0.42vw, 13px);
+  line-height: 1.6;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+/* ---------- codebook (left) ---------- */
+
+/* Clear of the title block above it, which runs to three lines at wall width. */
+.codebook {
+  top: clamp(120px, 13vh, 210px);
+  left: var(--pad);
+  width: clamp(150px, 13vw, 300px);
+  max-height: calc(100% - clamp(200px, 22vh, 340px));
+  overflow: hidden;
+}
+
+.codebook li {
+  display: grid;
+  grid-template-columns: 1.6em 3.2em 1fr;
+  align-items: baseline;
+  gap: 0.5em;
+  padding: 0.22em 0;
+  font-family: var(--mono);
+  font-size: clamp(11px, 0.58vw, 17px);
+}
+
+/* Wide alphabets split into two columns rather than running off the bottom. */
+.codebook.two-col {
+  width: clamp(230px, 20vw, 430px);
+}
+
+.codebook.two-col ol {
+  columns: 2;
+  column-gap: 1.2em;
+}
+
+.codebook.two-col li {
+  break-inside: avoid;
+}
+
+.codebook .sym {
+  font-weight: 700;
+}
+
+.codebook .count {
+  color: var(--ink-dim);
+  font-size: 0.82em;
+}
+
+.codebook .bits {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: right;
+}
+
+/* ---------- leaderboard (right) ---------- */
+
+.board {
+  top: clamp(120px, 13vh, 210px);
+  right: var(--pad);
+  width: clamp(170px, 15vw, 340px);
+}
+
+.board li {
+  display: grid;
+  grid-template-columns: 1.4em 1fr auto;
+  align-items: baseline;
+  gap: 0.5em;
+  padding: 0.25em 0;
+  font-size: clamp(10px, 0.52vw, 15px);
+}
+
+.board .rank {
+  color: var(--ink-dim);
+  font-family: var(--mono);
+}
+
+.board .word {
+  font-family: var(--mono);
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board .saved {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.board .challenge {
+  margin-top: 0.9em;
+  padding-top: 0.7em;
+  border-top: 1px solid var(--panel-border);
+  font-family: var(--mono);
+  font-size: clamp(10px, 0.5vw, 14px);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.board .challenge strong {
+  color: var(--accent);
+}
+
+/* ---------- headline stat ---------- */
+
+.stats {
+  position: absolute;
+  top: clamp(52px, 4.6vh, 92px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+  pointer-events: none;
+}
+
+.stats.shown {
+  opacity: 1;
+}
+
+.stats-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.5em;
+  white-space: nowrap;
+}
+
+/* The honest number, set quieter than the headline it qualifies. */
+.stats-table {
+  margin-top: 0.45em;
+  font-family: var(--sans);
+  font-size: clamp(10px, 0.5vw, 14px);
+  line-height: 1.5;
+  color: var(--ink-dim);
+  max-width: min(78ch, 52vw);
+  margin-inline: auto;
+}
+
+.stats-table strong {
+  color: var(--ink-muted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-table.loss,
+.stats-table.loss strong {
+  color: #f0a882;
+}
+
+.stats .from,
+.stats .to {
+  font-size: clamp(20px, 1.5vw, 38px);
+  font-weight: 700;
+}
+
+.stats .from {
+  color: var(--ink-dim);
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+}
+
+.stats .to {
+  color: var(--accent);
+  text-shadow: 0 0 24px rgba(125, 211, 252, 0.45);
+}
+
+.stats .arrow,
+.stats .unit {
+  font-size: clamp(12px, 0.7vw, 18px);
+  color: var(--ink-muted);
+}
+
+.stats .saved {
+  margin-left: 0.6em;
+  font-size: clamp(12px, 0.75vw, 20px);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.stats .avg {
+  margin-left: 0.8em;
+  font-family: var(--sans);
+  font-size: clamp(10px, 0.5vw, 14px);
+  color: var(--ink-dim);
+}
+
+/* ---------- caption & toast ---------- */
+
+/* The reel's one-line explanation. Bottom-centre, clear of the placard QR that
+   Footron draws over the bottom-left corner. */
+.caption {
+  position: absolute;
+  bottom: clamp(58px, 5.5vh, 96px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(90ch, 62vw);
+  text-align: center;
+  font-family: var(--sans);
+  font-size: clamp(11px, 0.6vw, 17px);
+  line-height: 1.6;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.toast {
+  position: absolute;
+  bottom: clamp(96px, 9vh, 150px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.6em 1.2em;
+  font-size: clamp(11px, 0.55vw, 15px);
+  color: var(--ink);
+  background: rgba(120, 30, 40, 0.85);
+  border: 1px solid rgba(255, 120, 130, 0.4);
+  border-radius: 10px;
+  backdrop-filter: blur(10px);
+}
+
+/* ---------- development picker ---------- */
+
+/* Bottom-right, not bottom-centre: the decoded line runs along the bottom-left
+   and the reel's caption sits under the middle. This is the only free corner —
+   bottom-left belongs to Footron's placard QR. */
+.picker {
+  position: absolute;
+  bottom: clamp(14px, 1.5vh, 26px);
+  right: var(--pad);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(360px, 30vw);
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
+  backdrop-filter: blur(12px);
+}
+
+/* On the wall nobody can reach this, and the panel would only sit in the way. */
+.app.wall .picker {
+  display: none;
+}
+
+.picker-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.picker-label {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.picker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.picker .chip {
+  padding: 6px 11px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.picker .chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* The pick that produced what is on screen, so a long panel doesn't leave you
+   hunting for which one you just sent. */
+.picker .chip.on {
+  color: #041018;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.picker .dice {
+  align-self: flex-start;
+  border-color: var(--panel-border);
+}
