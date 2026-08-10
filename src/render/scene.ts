@@ -68,19 +68,86 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  ctx.beginPath();
-  ctx.roundRect(x - w / 2, y - h / 2, w, h, r);
+/**
+ * A rounded-rectangle path, from the top-left corner.
+ *
+ * `ctx.roundRect` is Chromium 99, and the wall runs footron-web-shell, an
+ * Electron 14 AppImage — Chromium 93. Calling it there throws, and because the
+ * whole scene is drawn in one pass inside one animation frame, a single throw
+ * took out every pixel of the canvas while the HTML panels around it carried on
+ * rendering: an exhibit that looked like it had lost its middle.
+ *
+ * So this is the wall's floor, not a nicety. Native where it exists, four
+ * `arcTo`s where it doesn't — one call, and nothing above here needs to know
+ * which. See also the loop in render/useCanvas.ts, which no longer lets one bad
+ * frame stop the next.
+ */
+function pathRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  // A radius over half the shorter side would make the arcs cross over.
+  const k = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+  ctx.moveTo(x + k, y);
+  ctx.arcTo(x + w, y, x + w, y + h, k);
+  ctx.arcTo(x + w, y + h, x, y + h, k);
+  ctx.arcTo(x, y + h, x, y, k);
+  ctx.arcTo(x, y, x + w, y, k);
+  ctx.closePath();
 }
 
+/** The same, centred on (x, y) — which is how most of this file thinks. */
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  pathRoundRect(ctx, x - w / 2, y - h / 2, w, h, r);
+}
+
+/**
+ * Left-aligned text with tracking.
+ *
+ * `ctx.letterSpacing` is Chromium 99 and the wall is on 93, where assigning it
+ * is silently ignored rather than fatal — so unlike `roundRect` this was never
+ * going to crash anything, it was just going to quietly drop the tracking off
+ * every section label on the one screen it was designed for. Widely spaced small
+ * caps are the house idiom shared with the other exhibits; losing it only on the
+ * wall is the wrong way round.
+ *
+ * The fallback places each character by hand. Slower, but this draws three
+ * labels a frame, and it is exact rather than approximate: `letterSpacing` adds
+ * its value after every character, which is what the loop does.
+ */
 function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number): void {
+  const spacing = size * 0.14;
   ctx.font = `600 ${size}px ${SANS}`;
   ctx.fillStyle = INK_MUTED;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.letterSpacing = `${size * 0.14}px`;
-  ctx.fillText(text, x, y);
-  ctx.letterSpacing = '0px';
+
+  // Read through an index signature rather than testing `'letterSpacing' in
+  // ctx`: the property is declared on the type, so `in` narrows the fallback
+  // below to `never` and TypeScript rejects the very branch the wall runs.
+  const tracks = typeof (ctx as unknown as Record<string, unknown>).letterSpacing === 'string';
+
+  if (tracks) {
+    ctx.letterSpacing = `${spacing}px`;
+    ctx.fillText(text, x, y);
+    ctx.letterSpacing = '0px';
+    return;
+  }
+
+  let pen = x;
+  for (const ch of text) {
+    ctx.fillText(ch, pen, y);
+    pen += ctx.measureText(ch).width + spacing;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -602,7 +669,7 @@ function drawRibbon(
       const lit = i < litUpTo;
       ctx.fillStyle = alpha(color, bit === '1' ? (lit ? 1 : 0.72) : lit ? 0.55 : 0.24);
       ctx.beginPath();
-      ctx.roundRect(x, rect.y, Math.max(1, cellW - gap), rect.h, Math.min(3, cellW / 3));
+      pathRoundRect(ctx, x, rect.y, Math.max(1, cellW - gap), rect.h, Math.min(3, cellW / 3));
       ctx.fill();
 
       if (cellW > 13) {
@@ -672,7 +739,7 @@ function drawRibbons(
     // tree aren't the point, the fact that there are this many of them is.
     ctx.fillStyle = alpha(i % 2 ? overhead : BRANCH, 0.55);
     ctx.beginPath();
-    ctx.roundRect(x, R.huffman.y + R.huffman.h * 0.16, Math.max(1, cellW - gap), R.huffman.h * 0.68, Math.min(3, cellW / 3));
+    pathRoundRect(ctx, x, R.huffman.y + R.huffman.h * 0.16, Math.max(1, cellW - gap), R.huffman.h * 0.68, Math.min(3, cellW / 3));
     ctx.fill();
   }
 

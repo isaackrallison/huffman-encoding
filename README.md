@@ -143,7 +143,7 @@ whoever happened to be there first.
 ## Development
 
 ```sh
-npm test        # six suites: algorithm, text, layout, timeline, reel, protocol
+npm test        # seven suites: algorithm, text, layout, timeline, reel, protocol, wall compat
 npm run lint
 npm run build
 npm run shoot   # screenshots at 2736 × 1216, one per act, plus launcher art
@@ -170,6 +170,38 @@ one is asserted against the code it actually produces.
 has a monitor that shape, so "it looked fine on my laptop" is not a check. It
 drives headless Chrome at the true resolution on a *fixed virtual clock*, so
 each act is captured at a known moment and two runs produce identical images.
+
+### The wall's browser is older than you think
+
+The wall does not run the browser you are testing in. It runs
+[`footron-web-shell`](https://github.com/BYU-PCCL/footron-web-shell), an Electron
+**14** AppImage whose only commit is from September 2021 — which is **Chromium
+93**. Anything newer than that is not available on the one screen this is for.
+
+This has already cost one deployment. `ctx.roundRect` is Chromium 99. On the wall
+it was not a function, the call threw, and because the whole scene is drawn in
+one pass inside one animation frame, that single throw took out *every pixel of
+the canvas*. The React panels around it kept rendering perfectly, so the exhibit
+ran looking like it had lost its middle — a title, a codebook, a leaderboard, and
+a black hole between them. Nothing in the build, the tests, or a screenshot on a
+developer's Mac said a word about it.
+
+Three things now stand between that and the wall:
+
+- **`build.target: 'chrome93'`** in `vite.config.ts`, so unsupported *syntax*
+  becomes a difference in local build output instead of a blank page.
+- **`scripts/test-wall-compat.ts`**, which draws every phase of every shape of
+  message against a stub context holding exactly Chromium 93's 2D API. A call
+  into anything newer fails the suite; an *assignment* to anything newer fails it
+  separately, because that one is silent — `ctx.letterSpacing` (also Chromium 99)
+  would have quietly dropped the tracking off every section label on the wall
+  while looking perfect everywhere else.
+- **The animation loop books its next frame before drawing and catches throws**
+  (`render/useCanvas.ts`), so one bad frame can never again stop the exhibit for
+  the rest of the day.
+
+A syntax target and a runtime stub cover different halves of the problem, and
+neither substitutes for the other.
 
 ## Shipping to the Footron wall
 
