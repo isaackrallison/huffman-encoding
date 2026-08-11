@@ -21,7 +21,7 @@
 // this catches.
 
 import { buildHuffman } from '../src/lib/huffman.ts';
-import { PICK_GROUPS } from '../src/lib/text.ts';
+import { LONG_MESSAGES } from './long-messages.ts';
 import { frameAt, phaseBoundaries } from '../src/lib/timeline.ts';
 import { draw } from '../src/render/scene.ts';
 import { check, done } from './check.ts';
@@ -113,12 +113,14 @@ const WALL = { w: 2736, h: 1216 };
 {
   // One message per shape the renderer switches on: a short word (stepped
   // descent, spelled-out ribbons), a wide alphabet, the degenerate ladder, and
-  // both page-length messages (wrapped block, summarized walk, sub-pixel cells).
+  // two page-length messages (wrapped block, summarized walk, sub-pixel cells).
+  // The long pair no longer comes off the menu — see scripts/long-messages.ts —
+  // but the wall can still be sent one, so it still has to draw one.
   const texts = [
     'MISSISSIPPI',
     'AAAAAAAAAB',
     'THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG',
-    ...(PICK_GROUPS.find((g) => g.label === 'the long ones')?.items.map((p) => p.text) ?? []),
+    ...LONG_MESSAGES,
   ];
 
   const reached = new Set<string>();

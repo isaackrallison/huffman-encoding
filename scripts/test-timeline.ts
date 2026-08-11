@@ -22,6 +22,7 @@ import {
 import { REEL_SPEED } from '../src/config.ts';
 import { MAX_SPEED } from '../src/lib/footron.ts';
 import { PICK_GROUPS } from '../src/lib/text.ts';
+import { LONG_PROSE } from './long-messages.ts';
 import { check, done } from './check.ts';
 
 const h = buildHuffman('MISSISSIPPI');
@@ -127,12 +128,12 @@ const h = buildHuffman('MISSISSIPPI');
 // including the reel's nudge, since a limit a speed control can lift is not a
 // limit.
 {
-  const longest = PICK_GROUPS.flatMap((g) => g.items).reduce((a, b) =>
-    b.text.length > a.text.length ? b : a
-  );
   const minGapMs = 1000 / MAX_FLASH_HZ;
 
-  for (const text of ['BANANA', 'MISSISSIPPI', 'TO BE OR NOT TO BE', longest.text]) {
+  // The last of these is longer than anything on the menu — the page-length
+  // picks are gone, but the summarized mode is still reachable over the socket,
+  // and it is the mode the flash limit was written for.
+  for (const text of ['BANANA', 'MISSISSIPPI', 'TO BE OR NOT TO BE', LONG_PROSE]) {
     const m = buildHuffman(text);
     const name = text.length > 20 ? `${text.length} chars` : text;
 
@@ -188,6 +189,65 @@ const h = buildHuffman('MISSISSIPPI');
     }
   }
 
+  // --- and a strike always reaches a letter -------------------------------
+  //
+  // The fast mode's whole claim. `lit` used to be a quantized bit count, which
+  // lands wherever the clock happens to fall — five bits into a seven-bit letter
+  // is a route to nowhere, held still for a third of a second. Snapped back to a
+  // symbol boundary it is always a complete root-to-leaf path, so what the wall
+  // lights is always the letter the decoded line just printed.
+  for (const text of ['TO BE OR NOT TO BE', 'THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG', LONG_PROSE]) {
+    const m = buildHuffman(text);
+    const name = text.length > 20 ? `${text.length} chars` : text;
+    const ends = new Set(m.symbolEnds);
+    const stubs: number[] = [];
+    const strays: number[] = [];
+
+    for (let ms = 0; ms <= totalDuration(m); ms += 3) {
+      const f = frameAt(ms, m);
+      if (f.phase !== 'decode' || f.stepping) continue;
+      // Bit 0 is "no letter yet", which is the one legitimate stopping place
+      // that isn't a boundary. Anything else has to be one.
+      if (f.lit !== 0 && !ends.has(f.lit)) stubs.push(f.lit);
+      if (f.strike < 0 || f.strike >= 1) strays.push(f.strike);
+    }
+
+    check(`${name}: every strike lands on a whole letter`, stubs.length === 0,
+      stubs.length ? `stopped mid-symbol at bit ${stubs[0]}` : '');
+    check(`${name}: the decay stays inside one interval`, strays.length === 0);
+  }
+
+  // Nearly every letter of a sentence gets a bolt of its own. It cannot be
+  // every letter: strikes are capped at MAX_FLASH_HZ and a sentence can spell
+  // out faster than that, so where two letters finish inside one interval the
+  // second one takes the strike. That is the trade the cap forces, and 80% is
+  // the line below which the fast mode would be sampling rather than reading.
+  for (const text of ['TO BE OR NOT TO BE', 'THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG']) {
+    const m = buildHuffman(text);
+    const struck = new Set<number>();
+    for (let ms = 0; ms <= totalDuration(m); ms++) {
+      const f = frameAt(ms, m);
+      if (f.phase === 'decode' && !f.stepping && f.lit > 0) struck.add(f.lit);
+    }
+    const share = struck.size / m.symbolEnds.length;
+    check(`"${text.slice(0, 18)}…": most letters get a bolt of their own`, share >= 0.8,
+      `${struck.size}/${m.symbolEnds.length} — ${(share * 100).toFixed(0)}%`);
+  }
+
+  // The strike decays instead of holding and cutting out, which is the other
+  // half of the flash question — rate is capped upstream, this is amplitude.
+  {
+    const m = buildHuffman(LONG_PROSE);
+    const decodeAt = totalDuration(m) - decodeDuration(m);
+    const gap = 1000 / MAX_FLASH_HZ;
+    const fresh = frameAt(decodeAt + gap * 2 + 4, m);
+    const aged = frameAt(decodeAt + gap * 3 - 4, m);
+    check('a strike is freshest when it lands and oldest just before the next',
+      fresh.strike < 0.2 && aged.strike > 0.8, `${fresh.strike.toFixed(2)} → ${aged.strike.toFixed(2)}`);
+    check('and a stepped walk has no decay to apply',
+      frameAt(GATHER_MS + 1, buildHuffman('BANANA')).strike === 0);
+  }
+
   // The merge highlight is capped by the speed ceiling instead: one arm-and-fade
   // per merge, so its rate is exactly speed/MERGE_MS.
   check(
@@ -208,9 +268,9 @@ const h = buildHuffman('MISSISSIPPI');
     check(`"${label}" is walked bit by bit, even in the reel`, isStepping(m, REEL_SPEED));
   }
 
-  // …and the long ones cannot be, which is the whole reason there are two modes.
-  const page = PICK_GROUPS.flatMap((g) => g.items).find((p) => p.text.length > 200)!;
-  const m = buildHuffman(page.text);
+  // …and a page cannot be, which is the whole reason there are two modes. No
+  // pick is this long any more; a phone can still send one.
+  const m = buildHuffman(LONG_PROSE);
   check('a page is too fast to walk, and says so', !isStepping(m, 1),
     `${(m.encoded.length / (decodeDuration(m) / 1000)).toFixed(0)} bits/s`);
   check('and its fractional position still runs the full length',

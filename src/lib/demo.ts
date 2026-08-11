@@ -7,9 +7,20 @@
  * outcomes — the textbook case, the best case, the worst case, and the case
  * where Huffman is exactly a fixed-width code.
  *
+ * Every entry is short on purpose. The decode walk is the payoff — the marker
+ * descending the tree bit by bit — and it only gets drawn that way below
+ * MAX_FLASH_HZ bits a second (see `isStepping`). Above that the walk falls back
+ * to a summarized sweep, so a sentence or a page on the reel would mean an
+ * unattended wall regularly skipping the one act that shows the code working.
+ * Keeping every entry under the threshold also keeps their run lengths within
+ * a few seconds of each other, so the loop paces evenly instead of stalling on
+ * one long entry. Long messages are still reachable — they just arrive from a
+ * visitor's phone, where someone is there to watch them.
+ *
  * `scripts/test-demo.ts` asserts every entry still builds, still round-trips,
- * and still lands in the compression band its caption claims — so a change to
- * the tie-breaking rules can't quietly turn a caption into a lie.
+ * still lands in the compression band its caption claims, and still decodes
+ * step by step — so a change to the tie-breaking rules can't quietly turn a
+ * caption into a lie, and a longer entry can't quietly cost the reel its walk.
  */
 
 export interface DemoEntry {
@@ -42,25 +53,14 @@ export const REEL: DemoEntry[] = [
   {
     text: 'ABCDEFGH',
     caption: 'Eight letters, all equally common. Huffman can do no better than a balanced tree — three bits each, and no letter is cheaper than any other.',
+    tableCaption:
+      'Eight letters, all equally common. Huffman can do no better than a balanced tree — three bits each — and writing that tree down costs more than the three bits save, so this one is not worth compressing at all.',
     savedRange: [0.6, 0.65],
   },
   {
     text: 'GATTACAGATTACA',
     caption: 'DNA has an alphabet of four, so six of ASCII’s eight bits are wasted on every base. Huffman gets it under two.',
     savedRange: [0.7, 0.8],
-  },
-  {
-    text: 'TO BE OR NOT TO BE',
-    caption: 'Real English. The space is the most common character in almost any sentence, so it wins the shortest code.',
-    savedRange: [0.55, 0.72],
-  },
-  {
-    text: 'THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG',
-    caption:
-      'Twenty-seven different characters and hardly any repeated. Huffman still helps, but far less than a word that leans on two or three letters.',
-    tableCaption:
-      'Twenty-seven different characters and hardly any repeated. The message shrinks — but writing the tree down costs more than the tree saves, so this one is not worth compressing at all.',
-    savedRange: [0.4, 0.48],
   },
   {
     text: 'BOOKKEEPER',

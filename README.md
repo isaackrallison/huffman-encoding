@@ -39,7 +39,7 @@ the algorithm plus a renderer.
 
 ## Using it
 
-- **Pick a message** from the menu — words, sentences, extremes, or a whole page. There is no
+- **Pick a message** from the menu — words, sentences, or extremes. There is no
   typing anywhere: on the wall the picks live on a visitor's phone, and at a desk
   the same menu sits along the bottom, hidden on the wall by `.app.wall`. A free
   text field mostly drew names and hellos, which are short and all-distinct and
@@ -48,38 +48,45 @@ the algorithm plus a renderer.
 - Words with repeated letters compress hardest — `MISSISSIPPI`, `BOOKKEEPER`,
   `SENSELESSNESS`. The pangram barely compresses at all, which is itself worth
   seeing, and is why it's on the menu.
-- **The long ones** are both exactly 780 characters, which makes them a
-  controlled experiment: same input size, and the only thing that differs is the
-  alphabet.
-  - *Moby-Dick, page one* — 25 symbols, the space appearing 144 times and taking
-    the shortest code. 6,240 bits down to 3,235, with a codebook costing 249.
-    Every short pick makes the codebook look expensive; this is the one that
-    shows why nobody cares in practice.
-  - *Human mitochondrial DNA* — the revised Cambridge Reference Sequence
-    (NC_012920.1), bases 1–780, from NCBI. Real data, because the button makes a
-    factual claim. Four symbols, 6,240 bits down to 1,560, exactly 75% — and it
-    is the sharpest case on the menu, because the bases are **not** equally
-    common (C×249, G×107) and Huffman still gives all four a flat two-bit code.
-    A Huffman code is a whole number of bits, so there is nowhere for that skew
-    to go: it lands on precisely what a fixed-width code would have cost. The
-    contrast with `ABCDEFGH` in the reel is the point — that one is a balanced
-    tree because the letters *are* equal; this one is balanced anyway.
+- **There were two page-length picks and there aren't any more.** A page of
+  Moby-Dick and 780 bases of human mitochondrial DNA made the algorithm's best
+  argument — at that length the codebook's cost finally disappears — and the
+  wall's worst picture. Past 30 bits the decode walk stops being drawn edge by
+  edge and becomes a root-to-leaf strike (see
+  [The decode walk](#the-decode-walk-and-not-flashing-at-anybody)), so the act
+  that shows the code *working* was the one act you couldn't watch, for two
+  minutes at a stretch. Nothing on the menu is long enough to leave the stepped
+  mode now.
+
+  The renderer keeps every path those two exercised — the wrapped message block,
+  the summarized ribbons, the striking walk — because the menu is the only
+  *intended* input, not the only possible one: anything can arrive over the
+  Footron socket, up to `MAX_LENGTH`. `scripts/long-messages.ts` holds
+  page-length fixtures so the layout and wall-compat suites still draw one.
 - The picks are duplicated in two places by necessity — `PICK_GROUPS` in
   `src/lib/text.ts` and `PICK_GROUPS` in `footron/controls/lib/index.js` — because
   the phone panel is bundled from a different repo and cannot import from `src`.
-  `scripts/test-text.ts` reads the panel as text and fails if either long
-  message drifts between the two — a mutated copy of a DNA sequence would draw a
-  tree that looks completely correct.
+  `scripts/test-text.ts` reads the panel as text and fails if the two menus drift
+  apart in either direction — a pick on the phone that the wall has dropped is a
+  button that does nothing.
 - **Best so far** on the right is the whole game: a target, not a contest. No
   timer, no rounds, no opponent, so there's never an empty lobby or a loser.
   In memory only — see [Nothing is persisted](#nothing-is-persisted).
-- **The attract reel** starts itself and runs unattended, seven entries each
+- **The attract reel** starts itself and runs unattended, five entries each
   chosen to teach one thing: the textbook case, the most lopsided case, the flat
-  case where Huffman can do no better than a fixed-width code, DNA, a real
-  English sentence, doubled letters, and a pangram — the one entry that comes out
-  *bigger* once its code table is counted, which is why it carries a second
-  caption for when `SHOW_TABLE_COST` is on. Any phone submission takes the wall
-  back instantly.
+  case where Huffman can do no better than a fixed-width code, DNA, and doubled
+  letters. That flat case, `ABCDEFGH`, is also the entry that comes out *bigger*
+  once its code table is counted, which is why it carries a second caption for
+  when `SHOW_TABLE_COST` is on. Any phone submission takes the wall back
+  instantly.
+
+  Every entry is short on purpose. The decode walk is only drawn edge by edge
+  below the flash limit (see [The decode walk](#the-decode-walk-and-not-flashing-at-anybody)),
+  so a sentence or a page on the reel would mean an unattended wall regularly
+  skipping the one act that shows the code *working* — and it would stall the
+  loop for three times as long as its neighbours. The sentence and the pangram
+  used to be on the reel for that reason and are now menu-only, where someone is
+  there to watch them. `scripts/test-demo.ts` asserts every entry still steps.
 
 The reel is on by default — the wall has no start button, so the page has to
 arrive already showing something worth looking at. Debug URL flags: `?noauto=1`
@@ -101,6 +108,8 @@ lib/palette.ts     categorical letter colors
 lib/demo.ts        the attract reel and its captions
 lib/footron.ts     the phone-control protocol
 render/regions.ts  carving the wall into message / tree / histogram / ribbons
+                   — Huffman ribbon directly under the tree that produced it,
+                   the ASCII bar it is measured against below that
 render/scene.ts    draw(ctx, huffman, frame) — pure, holds no state
 ```
 
@@ -236,6 +245,10 @@ nowhere; the packager says so if it's missing.
 
 ### Long messages
 
+No pick sends one any more, but the socket can, so all of this still stands and
+is still tested — with the fixtures in `scripts/long-messages.ts` in place of the
+two picks that used to supply it.
+
 A page is 780 characters against a word's eleven, and three parts of the scene
 were written on the assumption that you could draw every character:
 
@@ -274,19 +287,44 @@ two modes, chosen per message by `isStepping`:
   of the parent behind it, and the path resets at the end of each symbol. This is
   *movement*, not blinking, and its rate is the bit rate, which `isStepping`
   gates at `MAX_FLASH_HZ`.
-- **summarized** — the path is relit whole, from `Frame.lit`, which is
-  `Frame.decoded` quantized to `MAX_FLASH_HZ` against the wall clock so speeding
-  the sequence up cannot speed the flashing up with it.
+- **striking** — a sentence spells out faster than a descent can be followed, so
+  the path lands whole instead: root to leaf, on the letter that just appeared on
+  the decoded line, three times a second at most, dimming and thinning across the
+  interval before the next one.
 
-`DECODE_MS_MAX` (12 s) is what draws the line between them, and it is set so the
-line lands somewhere meaningful: 12 s at 400 ms a bit is 30 bits, so **every
+  This is the mode that changed. It used to relight `Frame.lit` as a *quantized
+  bit count*, and a bit count lands wherever the clock falls — five bits into a
+  seven-bit letter. So the wall lit two-thirds of a route to nowhere, held it
+  still for a third of a second, and did it again somewhere else: every frame a
+  legible picture of the decode, and not one of them a picture of a **letter**.
+  `Frame.lit` is now snapped back to the nearest boundary in
+  `Huffman.symbolEnds`, so a lit path always reaches the leaf that names a
+  character. Where there is time we walk all the way down; where there isn't we
+  still go all the way to the letter.
+
+  The rate ceiling is untouched — but a strike that decays instead of holding and
+  cutting out also *lowers the step at the switch*, which is the half of the
+  flash question that rate alone doesn't answer. The floor is deliberately not
+  zero: going dark between strikes would add a second edge in the opposite
+  direction, which is the pair of changes the limit actually counts.
+
+  It cannot be literally every letter. Three strikes a second against a pangram's
+  3.6 letters a second means the odd letter is passed over — 81% of the pangram's
+  letters get a bolt of their own, 94% of a short sentence's, and
+  `scripts/test-timeline.ts` fails below 80%.
+
+`DECODE_MS_MAX` (12 s) is what draws the line between the modes, and it is set so
+the line lands somewhere meaningful: 12 s at 400 ms a bit is 30 bits, so **every
 single word and every synthetic string on the menu gets the descent you can
-follow**, and sentences and pages get the sweep. `DECODE_MS_PER_BIT` is 400
-rather than the 334 the limit strictly allows so that the reel's 1.15× nudge
-still leaves the walk inside it — a demo loop that quietly lost the stepped
-descent would mean most visitors never saw it. `scripts/test-timeline.ts` asserts
-both: the invariant in whichever mode each message lands in, and that the words
-group in particular still steps at reel speed.
+follow**, and sentences get the strike. `DECODE_MS_PER_BIT` is 400 rather than
+the 334 the limit strictly allows so that the reel's 1.15× nudge still leaves the
+walk inside it — a demo loop that quietly lost the stepped descent would mean most
+visitors never saw it. `scripts/test-timeline.ts` asserts all of it: the flash
+invariant in whichever mode each message lands in, that the words group still
+steps at reel speed, and that no strike ever stops part way down the tree. The
+attract reel is held entirely on the stepping side of the line — see
+[Using it](#using-it) — so an unattended wall shows the full descent every time
+round the loop; only a phone submission reaches the strike.
 
 `MAX_SPEED` is 2× (was 4×) for the same reason from the other direction: the
 build lights one pair per merge, so its rate is `speed / MERGE_MS` — 5.7 Hz at

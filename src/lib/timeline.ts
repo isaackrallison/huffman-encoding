@@ -11,7 +11,9 @@
  *   build    one merge per beat, the queue collapsing into a tree
  *   codes    the codebook is read off the finished tree
  *   ribbons  the message redrawn as bits, against its 8-bit ASCII twin
- *   decode   a walker re-reads those bits back into letters
+ *   decode   a walker re-reads those bits back into letters — stepping down the
+ *            tree where there is time for it, striking root-to-leaf where there
+ *            isn't (see `Frame.stepping`)
  *   hold     finished; waits for the next submission
  */
 import type { Huffman } from './huffman.ts';
@@ -58,7 +60,11 @@ export const DECODE_MS_MAX = 12_000;
  * and three per second is the ceiling in WCAG 2.3.1 and the Harding test.
  *
  * Everything the walker does is held under it, by one of two means depending on
- * how fast the bits are going by — see `Frame.stepping`.
+ * how fast the bits are going by — see `Frame.stepping`. Note that the limit is
+ * on how often something may change, not on what it may show: the fast mode
+ * strikes three times a second at most, but every strike it does draw runs the
+ * whole way from the root to a letter. Showing less of the tree was never what
+ * bought the safety.
  */
 export const MAX_FLASH_HZ = 3;
 
@@ -89,8 +95,9 @@ export interface Frame {
    *   stepping   the marker glides down one edge at a time, edges light behind
    *              it as it passes and fade at the end of each symbol. Movement,
    *              not blinking, and gated to MAX_FLASH_HZ bits a second.
-   *   summarized the path is relit whole, but no more than MAX_FLASH_HZ times a
-   *              second — `lit` rather than `decoded`.
+   *   striking   no descent to follow, so the whole path lands at once, like a
+   *              bolt: root to leaf, on the letter it just spelled, no more than
+   *              MAX_FLASH_HZ times a second — `lit` rather than `decoded`.
    *
    * The threshold is the same number in both cases, which is not a coincidence:
    * the rate at which a descent stops being followable is about the rate at
@@ -98,10 +105,35 @@ export interface Frame {
    */
   stepping: boolean;
   /**
-   * `decoded`, held still between highlight ticks. What the path follows when
-   * the walk is not `stepping`. See MAX_FLASH_HZ.
+   * `decoded`, held still between strikes — and snapped **back to the end of a
+   * symbol**, which is the whole character of the fast mode.
+   *
+   * Quantizing the bit count alone is what this used to do, and it produced the
+   * thing that made the fast mode read as a slideshow: a tick lands 5 bits into
+   * a 7-bit letter, so the wall lights two-thirds of a route to nowhere, holds
+   * that still for a third of a second, and does it again somewhere else. Every
+   * frame was a legible picture of the decode and none of them was a picture of
+   * a *letter*.
+   *
+   * Snapping down to `Huffman.symbolEnds` costs the last part-symbol of each
+   * tick and buys the only reading that matters: a path lit here always runs
+   * root to leaf, and the leaf it ends on is the letter that just appeared on
+   * the decoded line. See `strike` for the other half of it.
    */
   lit: number;
+  /**
+   * How long ago this strike landed, 0…1 across the interval before the next.
+   *
+   * 0 at the instant the bolt lands, 1 just before the following one. The
+   * renderer decays the path's brightness across it, so a strike reads as an
+   * event with a direction in time rather than as a lamp switched on for 333ms
+   * and off again — and it lowers the luminance step at the moment of the
+   * switch, which is the half of the flash question rate alone doesn't answer.
+   *
+   * 0 whenever the walk is `stepping`: there is nothing to decay, the descent
+   * itself is the movement.
+   */
+  strike: number;
   /** Total elapsed, unscaled by speed — for ambient motion that shouldn't slow down. */
   elapsed: number;
 }
@@ -120,6 +152,33 @@ export function isStepping(h: Huffman, speed = 1): boolean {
 
 export function decodeDuration(h: Huffman): number {
   return Math.min(DECODE_MS_MAX, h.encoded.length * DECODE_MS_PER_BIT);
+}
+
+/**
+ * The last symbol boundary at or before `bits`.
+ *
+ * Binary search rather than a scan: a page is three thousand bits and this is
+ * asked once a frame, sixty times a second.
+ *
+ * Zero means no symbol has finished yet — the first strike waits for the first
+ * whole letter, which is a beat at most and is the difference between opening
+ * on a letter and opening on a stub of a route.
+ */
+export function onSymbolBoundary(h: Huffman, bits: number): number {
+  if (bits >= h.encoded.length) return h.encoded.length;
+  let lo = 0;
+  let hi = h.symbolEnds.length - 1;
+  let found = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (h.symbolEnds[mid] <= bits) {
+      found = h.symbolEnds[mid];
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
 }
 
 /** Total run length in ms at speed 1, excluding the open-ended `hold`. */
@@ -173,9 +232,10 @@ export function frameAt(elapsed: number, h: Huffman, speed = 1): Frame {
     bit: h.encoded.length,
     stepping,
     lit: h.encoded.length,
+    strike: 0,
     elapsed,
   };
-  const before = { decoded: 0, bit: 0, lit: 0 };
+  const before = { decoded: 0, bit: 0, lit: 0, strike: 0 };
 
   if (t < GATHER_MS) {
     return { ...frame, ...before, phase: 'gather', t: t / GATHER_MS, step: 0, stepT: 0 };
@@ -196,16 +256,21 @@ export function frameAt(elapsed: number, h: Huffman, speed = 1): Frame {
 
   if (t < decodeMs) {
     const p = t / decodeMs;
-    // The summarized highlight follows real seconds on the wall, not scaled
-    // ones: speeding the sequence up must not speed the flashing up with it.
-    const tick = Math.floor((t / speed) / (1000 / MAX_FLASH_HZ)) * (1000 / MAX_FLASH_HZ) * speed;
+    // The strike interval follows real seconds on the wall, not scaled ones:
+    // speeding the sequence up must not speed the flashing up with it.
+    const gap = 1000 / MAX_FLASH_HZ;
+    const ticks = (t / speed) / gap;
+    const tick = Math.floor(ticks) * gap * speed;
     return {
       ...frame,
       phase: 'decode',
       t: p,
       bit: p * h.encoded.length,
       decoded: Math.floor(p * h.encoded.length),
-      lit: Math.floor((tick / decodeMs) * h.encoded.length),
+      lit: onSymbolBoundary(h, Math.floor((tick / decodeMs) * h.encoded.length)),
+      // Held at 0 while stepping — the descent is its own movement, and decaying
+      // it as well would dim the very edge the marker is travelling down.
+      strike: stepping ? 0 : ticks - Math.floor(ticks),
     };
   }
 

@@ -10,7 +10,8 @@ import { buildHuffman } from '../src/lib/huffman.ts';
 import { REEL } from '../src/lib/demo.ts';
 import { decode } from '../src/lib/huffman.ts';
 import { normalize } from '../src/lib/text.ts';
-import { totalDuration } from '../src/lib/timeline.ts';
+import { isStepping, totalDuration } from '../src/lib/timeline.ts';
+import { REEL_SPEED } from '../src/config.ts';
 import { check, done } from './check.ts';
 
 for (const entry of REEL) {
@@ -30,6 +31,27 @@ for (const entry of REEL) {
   // The reel must cycle inside a Footron slot, or a visitor sees one entry and
   // then the wall moves on to another experience mid-sentence.
   check(`"${entry.text}" plays in well under a slot`, totalDuration(h) < 60_000, `${Math.round(totalDuration(h) / 1000)}s`);
+  // The descent is the payoff, and it is only drawn edge by edge below the
+  // flash limit. An entry long enough to tip into the summarized sweep would
+  // mean an unattended wall regularly skipping it — so the reel is kept to
+  // messages short enough to walk. Measured at reel speed, which is what the
+  // wall actually plays them at.
+  check(`"${entry.text}" decodes step by step at reel speed`, isStepping(h, REEL_SPEED),
+    `${h.encoded.length} bits`);
+}
+
+// --- and they run at roughly one pace --------------------------------------
+{
+  // Below the stepping threshold the decode is a flat 400ms a bit, so a reel of
+  // short entries paces itself and every entry lands in the same handful of
+  // seconds. This is the evenness that dropping the sentence and the pangram
+  // bought — the pangram alone ran three times as long as the shortest entry —
+  // and it is worth keeping. The band is deliberately loose: it is there to
+  // catch a page-length entry creeping back in, not to police a second or two.
+  const runs = REEL.map((e) => totalDuration(buildHuffman(e.text)) / REEL_SPEED);
+  check('every entry plays in a comparable handful of seconds',
+    Math.min(...runs) > 5_000 && Math.max(...runs) < 20_000,
+    `${(Math.min(...runs) / 1000).toFixed(1)}–${(Math.max(...runs) / 1000).toFixed(1)}s`);
 }
 
 // --- the specific claims individual captions make --------------------------
@@ -52,26 +74,25 @@ for (const entry of REEL) {
   check('GATTACA: and six of ASCII\'s eight bits really are the waste',
     8 - Math.ceil(Math.log2(dna.codes.size)) === 6);
 
-  const sentence = buildHuffman('TO BE OR NOT TO BE');
-  check('TO BE OR NOT TO BE: the space wins the shortest code',
-    sentence.codes.get(' ')!.length === Math.min(...[...sentence.codes.values()].map((b) => b.length)));
-
   const skew = buildHuffman('AAAAAAAAAB');
   check('AAAAAAAAAB: the tree is a two-leaf ladder', skew.steps.length === 1);
 
-  const pangram = buildHuffman('THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG');
-  check('the pangram really is not worth compressing', pangram.totalBits > pangram.fixedBits,
-    `${pangram.totalBits} vs ${pangram.fixedBits}`);
+  // The claim the table-mode caption makes: eight equally common letters cost
+  // three bits each, and the codebook that decodes them costs more than those
+  // three bits ever saved.
+  check('ABCDEFGH really is not worth compressing once its table is counted',
+    flat.totalBits > flat.fixedBits, `${flat.totalBits} vs ${flat.fixedBits}`);
 }
 
 // --- the reel covers both answers ------------------------------------------
 {
-  // Every other entry is a win. If the one entry that loses once the code table
-  // is counted ever stopped losing, the reel would only ever show Huffman
-  // working — which is the flattering half of the story.
+  // Most entries are a win, and at least one is not. If the entries that lose
+  // once the code table is counted ever stopped losing, the reel would only
+  // ever show Huffman working — which is the flattering half of the story.
   const withTable = REEL.map((e) => buildHuffman(e.text));
   check('at least one entry is a net loss with its table', withTable.some((h) => h.totalBits > h.fixedBits));
-  check('and most are still a win', withTable.filter((h) => h.totalBits < h.fixedBits).length >= 4);
+  check('and most are still a win',
+    withTable.filter((h) => h.totalBits < h.fixedBits).length > withTable.length / 2);
 }
 
 // --- captions match whichever mode is switched on ---------------------------

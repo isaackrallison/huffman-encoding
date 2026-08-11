@@ -69,10 +69,17 @@ export function regionsFor(w: number, h: number, leaves = 8): Regions {
   const treeX = w / 2 - treeW / 2;
   const treeTop = h * 0.22;
 
+  // Huffman on top, ASCII beneath it. The Huffman ribbon is the one the tree
+  // above it explains — each cell in it came off a branch — so it goes nearest
+  // the tree, where the eye can travel from a leaf to its bits without crossing
+  // the unrelated 8-bit bar. ASCII drops to the lower slot, where it is still
+  // the thing the Huffman bar is measured against but no longer sits between
+  // the tree and its own output.
+  //
   // Labels sit above their ribbon, so each ribbon needs a label's worth of
   // clearance over it — hence the 2.1× stride rather than a snug stack.
-  const asciiY = h * 0.76;
-  const huffmanY = asciiY + ribbonH * 2.1;
+  const huffmanY = h * 0.76;
+  const asciiY = huffmanY + ribbonH * 2.1;
 
   // Clear of the codebook column on the left and the leaderboard on the right —
   // the two widest panels, and wider than the title and hint above them — and
@@ -90,6 +97,6 @@ export function regionsFor(w: number, h: number, leaves = 8): Regions {
     histogram: { x: treeX, y: leafRow, w: treeW, h: h * 0.09 },
     ascii: { x: ribbonLeft, y: asciiY, w: ribbonRight - ribbonLeft, h: ribbonH },
     huffman: { x: ribbonLeft, y: huffmanY, w: ribbonRight - ribbonLeft, h: ribbonH },
-    decodeY: huffmanY + ribbonH * 2.4,
+    decodeY: asciiY + ribbonH * 2.4,
   };
 }

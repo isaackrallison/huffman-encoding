@@ -81,31 +81,37 @@ check('rejects non-strings', [null, undefined, 42, {}, []].every((v) => normaliz
 
 {
   // The phone panel is bundled from a different repo and cannot import any of
-  // this, so its copies of the long messages are hand-kept duplicates. They are
-  // far too long to eyeball for drift, and a one-character difference would put
-  // a message on the wall that no button on the phone is highlighted for — so
-  // they are compared directly, by reading the panel as text.
+  // this, so its menu is a hand-kept duplicate of PICK_GROUPS. A pick that
+  // drifted between the two would put a message on the wall that no button on
+  // the phone is highlighted for, so the copies are compared directly, by
+  // reading the panel as text.
   //
-  // A DNA sequence makes this sharper than a nagging comment ever would: the
-  // wall would happily draw a tree for a mutated copy, and it would look
-  // completely correct.
-  const long = PICK_GROUPS.flatMap((g) => g.items).filter((p) => p.text.length > 200);
-  check('there are long-message picks', long.length === 2, `${long.length}`);
-
+  // This used to compare only the two page-length picks, which were far too
+  // long to eyeball. They are gone, and the check widened to the whole menu
+  // rather than being deleted with them: the duplication is what makes drift
+  // possible, and that hasn't changed.
   const src = readFileSync(new URL('../footron/controls/lib/index.js', import.meta.url), 'utf8');
-  // Each long message is stored there as an array of source lines joined by a
-  // separator — " " for prose, "" for a continuous sequence.
-  const panel = new Map<string, string>();
-  for (const m of src.matchAll(/const (\w+) = \[([\s\S]*?)\]\.join\("([^"]*)"\);/g)) {
-    panel.set(m[1], [...m[2].matchAll(/"([^"]*)"/g)].map((q) => q[1]).join(m[3]));
-  }
-  check('the panel defines both of them', panel.size === 2, [...panel.keys()].join(', '));
+  // Every pick over there is a bare string in an array passed to `.map(plain)`.
+  // The array body may not contain a bracket of its own, or the match could
+  // start at the opening bracket of PICK_GROUPS and swallow a group label.
+  const panel = [...src.matchAll(/\[([^[\]]*?)\]\.map\(\s*plain\s*\)/g)].flatMap((m) =>
+    [...m[1].matchAll(/"([^"]*)"/g)].map((q) => q[1])
+  );
+  const wall = PICK_GROUPS.flatMap((g) => g.items.map((p) => p.text));
 
-  for (const pick of long) {
-    const match = [...panel.values()].find((v) => v === pick.text);
-    check(`"${pick.label}" is character-for-character what the phone sends`, !!match,
-      match ? `${pick.text.length} chars` : `no panel copy matches (wall has ${pick.text.length})`);
-  }
+  check('the panel offers the same number of picks', panel.length === wall.length,
+    `panel ${panel.length}, wall ${wall.length}`);
+  const drifted = wall.filter((text) => !panel.includes(text));
+  check('every pick is character-for-character what the phone sends', drifted.length === 0,
+    drifted.join(' · '));
+  const orphaned = panel.filter((text) => !wall.includes(text));
+  check('and the phone offers nothing the wall has dropped', orphaned.length === 0,
+    orphaned.join(' · '));
+
+  // The panel must not still be carrying the long messages as dead constants —
+  // they are the one thing here big enough to matter to a phone's bundle.
+  check('no page-length text is left in the panel',
+    !/\]\.join\(/.test(src) && !/PAGE_ONE|MITOCHONDRIAL/.test(src));
 }
 
 done();
