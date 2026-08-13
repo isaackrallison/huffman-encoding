@@ -13,14 +13,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { REEL_SPEED, SHOW_TABLE_COST } from './config.ts';
 import { buildHuffman, type Huffman } from './lib/huffman.ts';
 import { REEL } from './lib/demo.ts';
-import { MAX_SPEED, footronEnabled, useFootronControls } from './lib/footron.ts';
+import { footronEnabled, useFootronControls } from './lib/footron.ts';
 import { RANDOM_WORDS, normalize } from './lib/text.ts';
 import { letterColors } from './lib/palette.ts';
 import { frameAt, phaseBoundaries, totalDuration, type Phase } from './lib/timeline.ts';
 import { draw } from './render/scene.ts';
 import { useCanvas } from './render/useCanvas.ts';
 import Codebook from './ui/Codebook.tsx';
-import Leaderboard, { type Entry } from './ui/Leaderboard.tsx';
 import StatsBar from './ui/StatsBar.tsx';
 import Picker from './ui/Picker.tsx';
 
@@ -52,9 +51,7 @@ export default function App() {
   const [huff, setHuff] = useState<Huffman | null>(null);
   const [caption, setCaption] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>('gather');
-  const [speed, setSpeed] = useState(1);
   const [auto, setAuto] = useState(!params.has('noauto'));
-  const [board, setBoard] = useState<Entry[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
   const startedAt = useRef(0);
@@ -67,10 +64,6 @@ export default function App() {
     setHuff(built);
     setCaption(why);
     setPhase('gather');
-    setBoard((prev) => {
-      const next = [...prev.filter((e) => e.text !== built.text), { text: built.text, saved: built.saved }];
-      return next.sort((a, b) => b.saved - a.saved).slice(0, 5);
-    });
   }, []);
 
   /** A visitor's text takes the wall away from the reel. */
@@ -94,10 +87,6 @@ export default function App() {
     lastActivity.current = performance.now();
     play(pickWord(huff?.text), null);
   }, [play, huff]);
-
-  const replay = useCallback(() => {
-    if (huff) startedAt.current = performance.now();
-  }, [huff]);
 
   const advanceReel = useCallback(() => {
     reelIndex.current = (reelIndex.current + 1) % REEL.length;
@@ -152,12 +141,6 @@ export default function App() {
     {
       onSubmit: submit,
       onRandom: random,
-      onDemo: (on) => {
-        setAuto(on);
-        if (on) advanceReel();
-      },
-      onSpeed: setSpeed,
-      onReplay: replay,
       onActivity: () => {
         lastActivity.current = performance.now();
       },
@@ -167,10 +150,10 @@ export default function App() {
 
   // --- the canvas -------------------------------------------------------------
 
-  // Clamped, not just multiplied: the reel's nudge on top of a phone's 2× would
-  // put the merge highlight back over 3 Hz, which is the one thing MAX_SPEED
-  // exists to prevent. See MAX_FLASH_HZ in lib/timeline.ts.
-  const effectiveSpeed = Math.min(MAX_SPEED, auto ? speed * REEL_SPEED : speed);
+  // A live submission plays at 1×; only the reel gets the nudge. Nothing can
+  // raise this any further — the merge highlight has to stay under 3 Hz. See
+  // MAX_FLASH_HZ in lib/timeline.ts.
+  const effectiveSpeed = auto ? REEL_SPEED : 1;
   const canvasRef = useCanvas(
     useCallback(
       (ctx, w, h) => {
@@ -203,7 +186,6 @@ export default function App() {
 
   const colors = useMemo(() => (huff ? letterColors(huff.counts) : new Map()), [huff]);
   const revealed = phase !== 'gather' && phase !== 'build';
-  const best = board[0]?.saved ?? 0;
 
   return (
     <div className={`app${WALL_CHROME ? ' wall' : ''}`}>
@@ -212,20 +194,13 @@ export default function App() {
       <header className="title">
         <h1>HUFFMAN</h1>
         <p>
-          the shortest possible code for one message — common letters get short
-          codes, rare ones pay for it
+          To create the shortest possible code for one message, common letters
+          get short codes, rare letters get longer codes
         </p>
       </header>
 
-      <p className="hint">
-        {WALL_CHROME
-          ? 'scan the code and pick a message — the wall builds its code in front of you'
-          : 'pick a message below'}
-      </p>
-
       {huff && <Codebook huff={huff} colors={colors} revealed={revealed} />}
       {huff && <StatsBar huff={huff} revealed={revealed} />}
-      <Leaderboard entries={board} challenge={best} />
 
       {caption && <p className="caption">{caption}</p>}
       {toast && <p className="toast">{toast}</p>}

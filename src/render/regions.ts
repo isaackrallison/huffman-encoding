@@ -27,11 +27,11 @@ export interface Regions {
   /**
    * The corridor a multi-line message may fill.
    *
-   * The canvas has no idea the HUD exists — the title, the hint and the
-   * leaderboard are HTML panels sitting on top of it — so the one place that
-   * knows to stay out of their way is here. They are columns roughly an eighth
-   * of the wall wide at either edge, hence the inset; a page of prose run to the
-   * full width lands straight on top of both.
+   * The canvas has no idea the HUD exists — the title, the codebook and the
+   * headline stat are HTML panels sitting on top of it — so the one place that
+   * knows to stay out of their way is here. The codebook and the stat are
+   * columns roughly an eighth of the wall wide at either edge; a page of prose
+   * run to the full width lands straight on top of both.
    */
   message: Rect;
   /** The tree grows upward into this box; its leaves sit on the bottom edge. */
@@ -81,9 +81,11 @@ export function regionsFor(w: number, h: number, leaves = 8): Regions {
   const huffmanY = h * 0.76;
   const asciiY = huffmanY + ribbonH * 2.1;
 
-  // Clear of the codebook column on the left and the leaderboard on the right —
-  // the two widest panels, and wider than the title and hint above them — and
-  // starting below the stats line that sits across the top centre.
+  // Clear of the codebook column on the left and the headline stat on the right
+  // — the two widest panels, and wider than the title above them. The top inset
+  // is no longer clearing anything (the stat used to run across the top centre)
+  // but is kept: a message that started at the very top would sit tight against
+  // the title rather than reading as its own row.
   const messageX = w * 0.18;
   const messageTop = h * 0.072;
 

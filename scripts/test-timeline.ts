@@ -20,10 +20,16 @@ import {
   type Phase,
 } from '../src/lib/timeline.ts';
 import { REEL_SPEED } from '../src/config.ts';
-import { MAX_SPEED } from '../src/lib/footron.ts';
 import { PICK_GROUPS } from '../src/lib/text.ts';
 import { LONG_PROSE } from './long-messages.ts';
 import { check, done } from './check.ts';
+
+/**
+ * The fastest the wall can ever be running. There is no speed control any more
+ * — a live submission plays at 1× and the attract reel gets REEL_SPEED — so the
+ * reel's nudge *is* the ceiling the flash limits below are checked against.
+ */
+const MAX_WALL_SPEED = REEL_SPEED;
 
 const h = buildHuffman('MISSISSIPPI');
 
@@ -124,9 +130,8 @@ const h = buildHuffman('MISSISSIPPI');
 //              its rate is the bit rate — which is what `isStepping` gates.
 //   summarized the path is relit whole, from `lit`, which is quantized.
 //
-// Checked against the wall clock and at the speeds the wall can actually run —
-// including the reel's nudge, since a limit a speed control can lift is not a
-// limit.
+// Checked against the wall clock and at both speeds the wall can actually run:
+// a live submission at 1×, and the reel's nudge on top of it.
 {
   const minGapMs = 1000 / MAX_FLASH_HZ;
 
@@ -137,7 +142,7 @@ const h = buildHuffman('MISSISSIPPI');
     const m = buildHuffman(text);
     const name = text.length > 20 ? `${text.length} chars` : text;
 
-    for (const speed of [1, REEL_SPEED, MAX_SPEED]) {
+    for (const speed of [1, MAX_WALL_SPEED]) {
       const label = `${name} at ${speed}×`;
 
       if (isStepping(m, speed)) {
@@ -252,8 +257,8 @@ const h = buildHuffman('MISSISSIPPI');
   // per merge, so its rate is exactly speed/MERGE_MS.
   check(
     `the build cannot be driven past ${MAX_FLASH_HZ} Hz either`,
-    (MAX_SPEED * 1000) / MERGE_MS <= MAX_FLASH_HZ,
-    `${((MAX_SPEED * 1000) / MERGE_MS).toFixed(1)} Hz at ${MAX_SPEED}×`
+    (MAX_WALL_SPEED * 1000) / MERGE_MS <= MAX_FLASH_HZ,
+    `${((MAX_WALL_SPEED * 1000) / MERGE_MS).toFixed(1)} Hz at ${MAX_WALL_SPEED}×`
   );
 }
 

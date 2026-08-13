@@ -47,14 +47,14 @@ export const REEL: DemoEntry[] = [
   },
   {
     text: 'AAAAAAAAAB',
-    caption: 'The most lopsided case there is. One letter dominates, so the tree is a ladder and almost every bit vanishes.',
+    caption: 'The most lopsided case.',
     savedRange: [0.85, 0.9],
   },
   {
     text: 'ABCDEFGH',
-    caption: 'Eight letters, all equally common. Huffman can do no better than a balanced tree — three bits each, and no letter is cheaper than any other.',
+    caption: 'Eight letters, all equally common. Huffman can do no better than a balanced tree. Letters are three bits each, and no letter is cheaper than any other.',
     tableCaption:
-      'Eight letters, all equally common. Huffman can do no better than a balanced tree — three bits each — and writing that tree down costs more than the three bits save, so this one is not worth compressing at all.',
+      'Eight letters, all equally common. Huffman can do no better than a balanced tree. Letters are three bits each, and writing that tree down costs more than the three bits save, so this one is not worth compressing at all.',
     savedRange: [0.6, 0.65],
   },
   {
@@ -64,7 +64,7 @@ export const REEL: DemoEntry[] = [
   },
   {
     text: 'BOOKKEEPER',
-    caption: 'Doubled letters stack the histogram fast, and every stack that grows pulls its letter up the tree.',
+    caption: 'Doubled letters stack the histogram fast.',
     savedRange: [0.6, 0.72],
   },
 ];

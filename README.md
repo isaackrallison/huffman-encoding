@@ -69,9 +69,13 @@ the algorithm plus a renderer.
   `scripts/test-text.ts` reads the panel as text and fails if the two menus drift
   apart in either direction — a pick on the phone that the wall has dropped is a
   button that does nothing.
-- **Best so far** on the right is the whole game: a target, not a contest. No
-  timer, no rounds, no opponent, so there's never an empty lobby or a loser.
-  In memory only — see [Nothing is persisted](#nothing-is-persisted).
+- **There is no scoreboard.** There was one — a "best so far" panel down the
+  right-hand side, ranking the day's messages by how far each compressed. It
+  read as the point of the exhibit rather than a footnote to it, and it made a
+  wall about *how a code is built* into a wall about who found the squeakiest
+  word. The right-hand column is now empty on purpose, and so is the top-right
+  corner, where a line of instructions used to duplicate what the phone already
+  says. What is left is the algorithm and the message you sent it.
 - **The attract reel** starts itself and runs unattended, five entries each
   chosen to teach one thing: the textbook case, the most lopsided case, the flat
   case where Huffman can do no better than a fixed-width code, DNA, and doubled
@@ -146,8 +150,9 @@ tie broken differently between frames would make it flicker between two shapes.
 ### Nothing is persisted
 
 No `localStorage`, no session carried between visitors. On the wall this is one
-browser profile running all day, so a leaderboard that survived would belong to
-whoever happened to be there first.
+browser profile running all day, so anything that survived a submission would
+belong to whoever happened to be there first. Nothing does: each message
+replaces the last one entirely.
 
 ## Development
 
@@ -254,8 +259,8 @@ were written on the assumption that you could draw every character:
 
 - the **headline** set one centred row of glyphs — a page that way is either a
   kilometre wide or two pixels tall. It now wraps into a block of up to six lines
-  at the largest size that fits the corridor between the codebook and the
-  leaderboard (`Regions.message`), and prose gets real spaces where a single word
+  at the largest size that fits the corridor beside the codebook
+  (`Regions.message`), and prose gets real spaces where a single word
   still prints `␣`.
 - the **ribbons** drew one rounded rect per bit — 6,240 of them for the ASCII bar
   alone. Below two pixels a cell is narrower than its own corner radius, so each
@@ -326,11 +331,14 @@ attract reel is held entirely on the stepping side of the line — see
 [Using it](#using-it) — so an unattended wall shows the full descent every time
 round the loop; only a phone submission reaches the strike.
 
-`MAX_SPEED` is 2× (was 4×) for the same reason from the other direction: the
-build lights one pair per merge, so its rate is `speed / MERGE_MS` — 5.7 Hz at
-4×, 2.9 at 2×. Peak brightness came down alongside the rates (`HOT_FILL`,
-`HOT_GLOW`, `ARM_GLOW` in `render/scene.ts`), since rate is only half of what
-makes a flash a flash; the other half is the size of the luminance step.
+The same limit holds from the other direction, and now holds by construction:
+the build lights one pair per merge, so its rate is `speed / MERGE_MS`, and with
+the phone's speed switch gone the fastest the wall ever runs is the reel's 1.15×
+— 1.6 Hz. There used to be a 4× control (5.7 Hz, inside the photosensitive band),
+then a 2× one; there is no longer a speed to raise at all. Peak brightness came
+down alongside the rates (`HOT_FILL`, `HOT_GLOW`, `ARM_GLOW` in
+`render/scene.ts`), since rate is only half of what makes a flash a flash; the
+other half is the size of the luminance step.
 
 None of this is behind `prefers-reduced-motion`. The wall is one kiosk profile
 with nobody's preferences in it, so the safe version has to be the only version.
@@ -350,11 +358,21 @@ The protocol is documented in a block comment on **both** sides
 ```
 { type: "submit", value: "<text>" }         build the code for this text
 { type: "random" }                          a random word
-{ type: "demo", action: "play" | "stop" }   the attract reel
-{ type: "speed", value: 0.25…2 }            merge animation speed
-{ type: "replay" }                          run the decode walk again
 ```
 
-Unrecognized messages are ignored and out-of-range numbers are clamped: the
+That is the whole protocol. It used to carry three more messages — a play/stop
+toggle for the attract reel, a speed switch and a replay button — and none of
+them earned their place on a panel a visitor holds for thirty seconds. The reel
+stops the moment a message is submitted and takes itself back after fifteen idle
+seconds, so there was nothing for the toggle to do that waiting didn't; replay
+was a second look at a sequence that comes round again anyway; and the speed
+switch offered a slower or faster version of a pace already tuned for someone
+reading it in passing. Removing them leaves the panel as one thing: pick a
+message.
+
+Unrecognized messages are ignored rather than thrown, in both directions: the
 panel is built from a different repo on a different schedule, so a controls UI
-newer than the deployed wall build has to degrade, not crash.
+newer than the deployed wall build has to degrade rather than crash — and a
+phone still cached from before this trim can send `demo`, `speed` or `replay`
+into a wall that no longer knows them. `scripts/test-footron.ts` pins that those
+three are dropped quietly and still count as somebody being there.

@@ -61,7 +61,6 @@ body {
 
 /* Section heads, shared by every panel. */
 .panel h2,
-.hint,
 .caption {
   font-family: var(--mono);
   letter-spacing: 0.14em;
@@ -96,7 +95,7 @@ body {
   list-style: none;
 }
 
-/* ---------- title & hint ---------- */
+/* ---------- title ---------- */
 
 .title {
   position: absolute;
@@ -121,18 +120,6 @@ body {
   text-transform: none;
   letter-spacing: 0;
   font-family: var(--sans);
-}
-
-.hint {
-  position: absolute;
-  top: var(--pad);
-  right: var(--pad);
-  max-width: min(34ch, 26vw);
-  text-align: right;
-  font-size: clamp(9px, 0.42vw, 13px);
-  line-height: 1.6;
-  color: var(--ink-muted);
-  pointer-events: none;
 }
 
 /* ---------- codebook (left) ---------- */
@@ -185,67 +172,21 @@ body {
   text-align: right;
 }
 
-/* ---------- leaderboard (right) ---------- */
+/* ---------- headline stat (right) ---------- */
 
-.board {
+/* The right-hand column, opposite the codebook and sharing its top edge — the
+   two columns then read as a pair: the code on the left, what it bought on the
+   right. It sat across the top centre until the scoreboard was removed, where
+   it had to be one nowrap line squeezed between the title and the message; here
+   it gets a column of its own and stacks. */
+.stats {
+  position: absolute;
   top: clamp(120px, 13vh, 210px);
   right: var(--pad);
   width: clamp(170px, 15vw, 340px);
-}
-
-.board li {
-  display: grid;
-  grid-template-columns: 1.4em 1fr auto;
-  align-items: baseline;
-  gap: 0.5em;
-  padding: 0.25em 0;
-  font-size: clamp(10px, 0.52vw, 15px);
-}
-
-.board .rank {
-  color: var(--ink-dim);
-  font-family: var(--mono);
-}
-
-.board .word {
-  font-family: var(--mono);
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.board .saved {
-  font-family: var(--mono);
-  font-weight: 700;
-  color: var(--accent);
-}
-
-.board .challenge {
-  margin-top: 0.9em;
-  padding-top: 0.7em;
-  border-top: 1px solid var(--panel-border);
-  font-family: var(--mono);
-  font-size: clamp(10px, 0.5vw, 14px);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--ink-dim);
-}
-
-.board .challenge strong {
-  color: var(--accent);
-}
-
-/* ---------- headline stat ---------- */
-
-.stats {
-  position: absolute;
-  top: clamp(52px, 4.6vh, 92px);
-  left: 50%;
-  transform: translateX(-50%);
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
-  text-align: center;
+  text-align: right;
   opacity: 0;
   transition: opacity 0.6s ease;
   pointer-events: none;
@@ -255,23 +196,25 @@ body {
   opacity: 1;
 }
 
+/* One line per idea, right-aligned against the margin: the count, then what it
+   saved, then the per-letter rate. `flex-basis: 100%` on the last two is what
+   breaks them onto their own rows — the first row keeps 88 → 21 bits together. */
 .stats-main {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  justify-content: center;
-  gap: 0.5em;
-  white-space: nowrap;
+  justify-content: flex-end;
+  gap: 0.35em 0.5em;
 }
 
 /* The honest number, set quieter than the headline it qualifies. */
 .stats-table {
-  margin-top: 0.45em;
+  margin-top: 0.6em;
   font-family: var(--sans);
   font-size: clamp(10px, 0.5vw, 14px);
   line-height: 1.5;
   color: var(--ink-dim);
-  max-width: min(78ch, 52vw);
-  margin-inline: auto;
+  text-align: right;
 }
 
 .stats-table strong {
@@ -309,16 +252,17 @@ body {
 }
 
 .stats .saved {
-  margin-left: 0.6em;
+  flex-basis: 100%;
   font-size: clamp(12px, 0.75vw, 20px);
   font-weight: 700;
   color: var(--ink);
 }
 
 .stats .avg {
-  margin-left: 0.8em;
+  flex-basis: 100%;
   font-family: var(--sans);
   font-size: clamp(10px, 0.5vw, 14px);
+  line-height: 1.4;
   color: var(--ink-dim);
 }
 
