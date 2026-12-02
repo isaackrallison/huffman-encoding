@@ -1,7 +1,15 @@
 // Runs every test suite and summarizes.  →  npm test
 import { spawnSync } from 'node:child_process';
 
-const SUITES = ['test-huffman.ts', 'test-text.ts', 'test-layout.ts', 'test-timeline.ts', 'test-demo.ts', 'test-footron.ts'];
+const SUITES = [
+  'test-huffman.ts',
+  'test-text.ts',
+  'test-layout.ts',
+  'test-timeline.ts',
+  'test-demo.ts',
+  'test-footron.ts',
+  'test-wall-compat.ts',
+];
 
 let failed = 0;
 for (const suite of SUITES) {

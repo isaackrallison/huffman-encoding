@@ -64,23 +64,110 @@ const HOT_GLOW = 14;
 /** Peak of the armed-pair highlight, as a fraction of what it used to reach. */
 const ARM_GLOW = 0.7;
 
+/**
+ * How a strike fades between one bolt and the next.
+ *
+ * When the bits go by too fast to walk, the path lands whole — root to leaf, on
+ * the letter it just spelled — and then decays across the interval before the
+ * next one instead of sitting at full brightness and cutting out. Two reasons,
+ * and only one of them is how it looks:
+ *
+ * - a bolt that decays has a direction in time, so three a second read as three
+ *   separate strikes rather than as a lamp being switched between positions;
+ * - the luminance step at the switch is what makes a flash a flash, and a path
+ *   that has already come down to FADE of its peak has two-fifths less of a step
+ *   to make. The rate ceiling upstream is unchanged; this lowers the amplitude
+ *   under it.
+ *
+ * The floor is not zero: going dark between strikes would add a second edge in
+ * the opposite direction, which is exactly the pair of changes the limit counts.
+ */
+const STRIKE_FADE = 0.6;
+
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  ctx.beginPath();
-  ctx.roundRect(x - w / 2, y - h / 2, w, h, r);
+/**
+ * A rounded-rectangle path, from the top-left corner.
+ *
+ * `ctx.roundRect` is Chromium 99, and the wall runs footron-web-shell, an
+ * Electron 14 AppImage — Chromium 93. Calling it there throws, and because the
+ * whole scene is drawn in one pass inside one animation frame, a single throw
+ * took out every pixel of the canvas while the HTML panels around it carried on
+ * rendering: an exhibit that looked like it had lost its middle.
+ *
+ * So this is the wall's floor, not a nicety. Native where it exists, four
+ * `arcTo`s where it doesn't — one call, and nothing above here needs to know
+ * which. See also the loop in render/useCanvas.ts, which no longer lets one bad
+ * frame stop the next.
+ */
+function pathRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  // A radius over half the shorter side would make the arcs cross over.
+  const k = Math.max(0, Math.min(r, Math.min(w, h) / 2));
+  ctx.moveTo(x + k, y);
+  ctx.arcTo(x + w, y, x + w, y + h, k);
+  ctx.arcTo(x + w, y + h, x, y + h, k);
+  ctx.arcTo(x, y + h, x, y, k);
+  ctx.arcTo(x, y, x + w, y, k);
+  ctx.closePath();
 }
 
+/** The same, centred on (x, y) — which is how most of this file thinks. */
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  pathRoundRect(ctx, x - w / 2, y - h / 2, w, h, r);
+}
+
+/**
+ * Left-aligned text with tracking.
+ *
+ * `ctx.letterSpacing` is Chromium 99 and the wall is on 93, where assigning it
+ * is silently ignored rather than fatal — so unlike `roundRect` this was never
+ * going to crash anything, it was just going to quietly drop the tracking off
+ * every section label on the one screen it was designed for. Widely spaced small
+ * caps are the house idiom shared with the other exhibits; losing it only on the
+ * wall is the wrong way round.
+ *
+ * The fallback places each character by hand. Slower, but this draws three
+ * labels a frame, and it is exact rather than approximate: `letterSpacing` adds
+ * its value after every character, which is what the loop does.
+ */
 function label(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number): void {
+  const spacing = size * 0.14;
   ctx.font = `600 ${size}px ${SANS}`;
   ctx.fillStyle = INK_MUTED;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.letterSpacing = `${size * 0.14}px`;
-  ctx.fillText(text, x, y);
-  ctx.letterSpacing = '0px';
+
+  // Read through an index signature rather than testing `'letterSpacing' in
+  // ctx`: the property is declared on the type, so `in` narrows the fallback
+  // below to `never` and TypeScript rejects the very branch the wall runs.
+  const tracks = typeof (ctx as unknown as Record<string, unknown>).letterSpacing === 'string';
+
+  if (tracks) {
+    ctx.letterSpacing = `${spacing}px`;
+    ctx.fillText(text, x, y);
+    ctx.letterSpacing = '0px';
+    return;
+  }
+
+  let pen = x;
+  for (const ch of text) {
+    ctx.fillText(ch, pen, y);
+    pen += ctx.measureText(ch).width + spacing;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -385,6 +472,10 @@ function drawTree(
   walk: Walker
 ): void {
   const hotPath = walk.path;
+  // How bright the lit path is right now: full while the walker is stepping down
+  // it, decaying while a strike ages. Everything on the path reads from this, so
+  // the bolt dims as one piece rather than in parts.
+  const heat = walk.heat;
   const live = visibleNodes(h, frame);
   const total = h.root.weight;
   const leaves = leavesOf(h.root);
@@ -425,8 +516,11 @@ function drawTree(
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
       ctx.lineTo(cx, cy);
-      ctx.strokeStyle = hot ? alpha(ACCENT, 0.8) : alpha(BRANCH_HOT, 0.32 * born);
-      ctx.lineWidth = hot ? 2.6 : 1.6;
+      ctx.strokeStyle = hot ? alpha(ACCENT, 0.8 * heat) : alpha(BRANCH_HOT, 0.32 * born);
+      // The bolt thins as it fades as well as dimming — a line that only loses
+      // alpha reads as a lamp on a dimmer, one that also narrows reads as
+      // something that happened and is going out.
+      ctx.lineWidth = hot ? 1.9 + 0.7 * heat : 1.6;
       ctx.stroke();
 
       // The edge the walker is on right now, lit only as far as it has got —
@@ -453,7 +547,7 @@ function drawTree(
       ctx.font = `700 ${size}px ${MONO}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = hot ? ACCENT : alpha(INK_MUTED, 0.85);
+      ctx.fillStyle = hot ? alpha(ACCENT, 0.55 + 0.45 * heat) : alpha(INK_MUTED, 0.85);
       ctx.fillText(bit, (p.x + cx) / 2 - (dy / len) * off, (p.y + cy) / 2 + (dx / len) * off);
     }
   }
@@ -479,9 +573,15 @@ function drawTree(
 
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    ctx.fillStyle = hot ? alpha(ACCENT, 0.2) : 'rgba(12, 16, 32, 0.92)';
+    ctx.fillStyle = hot ? alpha(ACCENT, 0.2 * heat) : 'rgba(12, 16, 32, 0.92)';
     ctx.fill();
-    ctx.strokeStyle = hot || arm > 0 ? alpha(ACCENT, 0.85) : alpha(BRANCH_HOT, 0.55);
+    // Floored at the unlit stroke, so a node the bolt has passed through never
+    // comes out fainter than one it missed.
+    ctx.strokeStyle = hot
+      ? alpha(ACCENT, Math.max(0.55, 0.85 * heat))
+      : arm > 0
+        ? alpha(ACCENT, 0.85)
+        : alpha(BRANCH_HOT, 0.55);
     ctx.lineWidth = hot || arm > 0 ? 2.2 : 1.4;
     ctx.stroke();
 
@@ -521,6 +621,17 @@ function drawTree(
     ctx.strokeStyle = alpha(color, hot ? 0.95 : 0.7 + 0.25 * arm);
     ctx.lineWidth = hot || arm > 0 ? 2.2 : 1.5;
     ctx.stroke();
+
+    // The impact. A strike lands on its letter all at once, so the only thing
+    // left to say *when* it landed is a ring pushed out of the tile as the bolt
+    // above it fades. Costs one outline and reads across a room.
+    if (!frame.stepping && frame.phase === 'decode' && walk.leaf === leaf.id) {
+      const age = (1 - heat) / (1 - STRIKE_FADE);
+      roundRect(ctx, p.x, p.y, tileW + 10 + 26 * age, tileH + 10 + 26 * age, 12);
+      ctx.strokeStyle = alpha(ACCENT, 0.5 * (1 - age));
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
 
     ctx.font = `700 ${tileH * 0.56}px ${MONO}`;
     // The lit tile keeps dark type: at HOT_FILL the fill is light enough to
@@ -602,7 +713,7 @@ function drawRibbon(
       const lit = i < litUpTo;
       ctx.fillStyle = alpha(color, bit === '1' ? (lit ? 1 : 0.72) : lit ? 0.55 : 0.24);
       ctx.beginPath();
-      ctx.roundRect(x, rect.y, Math.max(1, cellW - gap), rect.h, Math.min(3, cellW / 3));
+      pathRoundRect(ctx, x, rect.y, Math.max(1, cellW - gap), rect.h, Math.min(3, cellW / 3));
       ctx.fill();
 
       if (cellW > 13) {
@@ -672,7 +783,7 @@ function drawRibbons(
     // tree aren't the point, the fact that there are this many of them is.
     ctx.fillStyle = alpha(i % 2 ? overhead : BRANCH, 0.55);
     ctx.beginPath();
-    ctx.roundRect(x, R.huffman.y + R.huffman.h * 0.16, Math.max(1, cellW - gap), R.huffman.h * 0.68, Math.min(3, cellW / 3));
+    pathRoundRect(ctx, x, R.huffman.y + R.huffman.h * 0.16, Math.max(1, cellW - gap), R.huffman.h * 0.68, Math.min(3, cellW / 3));
     ctx.fill();
   }
 
@@ -692,16 +803,21 @@ function drawRibbons(
     ctx.fillText('»', clipAt, R.huffman.y + R.huffman.h / 2);
   }
 
-  // Where the ASCII bar above ends, carried down as a tick — the line the
-  // Huffman bar has to stay left of to be worth doing at all. Only meaningful
-  // once the table is counted; without it the bar is always well clear.
+  // Where the ASCII bar ends, carried across as a tick — the line the Huffman
+  // bar has to stay left of to be worth doing at all. Only meaningful once the
+  // table is counted; without it the bar is always well clear. Drawn from the
+  // ASCII bar's near edge to the Huffman bar's far one, whichever of the two
+  // sits on top, so the tick still spans the gap if the ribbons are reordered.
   if (SHOW_TABLE_COST && reveal > 0.99) {
+    const asciiAbove = R.ascii.y < R.huffman.y;
+    const from = asciiAbove ? R.ascii.y + R.ascii.h : R.ascii.y;
+    const to = asciiAbove ? R.huffman.y + R.huffman.h + 4 : R.huffman.y - 4;
     ctx.strokeStyle = alpha(loses ? WARN : INK_MUTED, 0.45);
     ctx.setLineDash([3, 4]);
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(rightEdge, R.ascii.y + R.ascii.h);
-    ctx.lineTo(rightEdge, R.huffman.y + R.huffman.h + 4);
+    ctx.moveTo(rightEdge, from);
+    ctx.lineTo(rightEdge, to);
     ctx.stroke();
     ctx.setLineDash([]);
   }
@@ -806,8 +922,13 @@ function drawDecoded(
  * the bits are slow enough to follow, this reports the descent in progress — the
  * edges already taken for the symbol being read, and how far down the next one
  * the walker has got, so the tree can show it *moving* rather than blinking from
- * one finished path to the next. When they are not, it reports the last
- * completed path, relit no faster than MAX_FLASH_HZ.
+ * one finished path to the next.
+ *
+ * When they are not, there is no descent to follow, so it reports the last
+ * *completed* symbol's path — root to leaf, whole, no more than MAX_FLASH_HZ
+ * times a second, decaying between strikes. A path that ends part way down is a
+ * picture of nothing: the leaf is what names the letter, and the letter is what
+ * the visitor is being asked to connect the bits to.
  */
 interface Walker {
   /** Nodes lit right now: the root, and everything descended through since. */
@@ -816,14 +937,25 @@ interface Walker {
   edge?: { from: number; to: number; t: number };
   /** The leaf just arrived at, if the walker is sitting on one. */
   leaf?: number;
+  /**
+   * How bright the path is, 1 down to STRIKE_FADE.
+   *
+   * Always 1 while stepping. In the fast mode it decays across the strike, so
+   * the bolt dims as it ages. The leaf it landed on is deliberately left out of
+   * this: the letter is the answer and holds steady until the next one, and a
+   * tile fading under its own glyph would cost the reading to buy nothing.
+   */
+  heat: number;
 }
 
-const EMPTY_WALK: Walker = { path: new Set() };
+const EMPTY_WALK: Walker = { path: new Set(), heat: 1 };
 
 function walkerAt(h: Huffman, frame: Frame): Walker {
   if (frame.phase !== 'decode' || h.root.kind !== 'branch') return EMPTY_WALK;
 
   // How many bits have been fully consumed, and how far into the next one.
+  // `lit` is snapped back to a symbol boundary, so the fast mode's path always
+  // ends on a leaf — the bolt reaches the letter or it isn't drawn.
   const done = frame.stepping ? Math.floor(frame.bit) : frame.lit;
   const into = frame.stepping ? frame.bit - done : 0;
 
@@ -842,7 +974,10 @@ function walkerAt(h: Huffman, frame: Frame): Walker {
     }
   }
 
-  const walk: Walker = { path: new Set(path) };
+  const walk: Walker = {
+    path: new Set(path),
+    heat: frame.stepping ? 1 : 1 - (1 - STRIKE_FADE) * ease(frame.strike),
+  };
   if (node.kind === 'leaf' && path.length > 1) walk.leaf = node.id;
 
   // The bit in flight: the marker is somewhere along the edge it names. A leaf

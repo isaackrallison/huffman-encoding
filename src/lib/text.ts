@@ -60,15 +60,22 @@ export function normalize(raw: unknown): string {
  * doesn't work. So the input is a menu, and every item on it is chosen to land
  * somewhere interesting on the savings bar.
  *
- * The groups are the four shapes worth seeing, in the order they teach best:
+ * The groups are the three shapes worth seeing, in the order they teach best:
  * one word leaning hard on a few letters, a real sentence where the space wins,
- * a synthetic string at the edge of what Huffman can do, and — the case the
- * algorithm was actually built for — a long real message, where the codebook's
- * cost finally becomes small enough to disappear.
+ * and a synthetic string at the edge of what Huffman can do.
  *
- * The two long ones are deliberately the same length, 780 characters each, so
- * the pair is a controlled experiment: identical input size, and the only thing
- * that differs is the alphabet.
+ * There were two page-length picks here as well — Moby-Dick's first paragraph
+ * and 780 bases of human mitochondrial DNA — and they are gone. They made the
+ * best argument on the menu (a long message is where the codebook's cost
+ * disappears) and the worst viewing: past 30 bits the decode walk stops being
+ * drawn edge by edge and turns into a summarized sweep, so the one act that
+ * shows the code *working* was the act you couldn't watch. Nothing on the menu
+ * now runs long enough to leave the stepped mode.
+ *
+ * The wall still has to survive a long message — `normalize` caps at
+ * MAX_LENGTH, and the renderer keeps its summarizing paths — because the menu
+ * is the only *intended* input, not the only possible one: anything can arrive
+ * over the Footron socket.
  *
  * Keep in sync with PICK_GROUPS in footron/controls/lib/index.js — the phone
  * panel is built from a different repo and cannot import this.
@@ -84,60 +91,6 @@ export interface PickGroup {
   label: string;
   items: readonly Pick[];
 }
-
-/**
- * Moby-Dick, chapter 1, first paragraph — public domain, and recognizable
- * enough that a visitor reads it as *a page of a book* rather than as a wall of
- * letters. Kept in its natural casing and punctuation here because that is what
- * anyone maintaining this file needs to read; `normalize` does the flattening,
- * so the source stays legible and the wall still gets its 37-symbol alphabet.
- *
- * The dashes are spaced deliberately: `normalize` deletes punctuation without
- * replacing it, so an unspaced em dash would weld "ago" and "never" into one
- * word that Melville did not write.
- */
-const PAGE_ONE =
-  'Call me Ishmael. Some years ago — never mind how long precisely — having ' +
-  'little or no money in my purse, and nothing particular to interest me on ' +
-  'shore, I thought I would sail about a little and see the watery part of the ' +
-  'world. It is a way I have of driving off the spleen and regulating the ' +
-  'circulation. Whenever I find myself growing grim about the mouth; whenever ' +
-  'it is a damp, drizzly November in my soul; whenever I find myself ' +
-  'involuntarily pausing before coffin warehouses, and bringing up the rear of ' +
-  'every funeral I meet; and especially whenever my hypos get such an upper ' +
-  'hand of me, that it requires a strong moral principle to prevent me from ' +
-  'deliberately stepping into the street, and methodically knocking people’s ' +
-  'hats off — then, I account it high time to get to sea as soon as I can.';
-
-/**
- * Human mitochondrial DNA — the revised Cambridge Reference Sequence
- * (NC_012920.1), bases 1–780, from NCBI. Real data, not a plausible-looking
- * string of ACGT: this is on a wall next to the words "human DNA", which is a
- * claim, and inventing the sequence would make it a false one.
- *
- * Cut to 780 bases to match PAGE_ONE exactly. Same length, four symbols instead
- * of twenty-five, and the result is the sharpest thing on the menu: the bases
- * here are *not* equally common — C appears 249 times and G only 107 — and
- * Huffman still gives all four a flat two-bit code, because a Huffman code is a
- * whole number of bits and there is nowhere for that skew to go. 75.0% smaller
- * than ASCII, and exactly 2.000 bits a base, which is what a fixed-width code
- * for four symbols would have cost anyway.
- */
-const MITOCHONDRIAL_DNA = [
-  "GATCACAGGTCTATCACCCTATTAACCACTCACGGGAGCTCTCCATGCATTTGGTATTTT",
-  "CGTCTGGGGGGTATGCACGCGATAGCATTGCGAGACGCTGGAGCCGGAGCACCCTATGTC",
-  "GCAGTATCTGTCTTTGATTCCTGCCTCATCCTATTATTTATCGCACCTACGTTCAATATT",
-  "ACAGGCGAACATACTTACTAAAGTGTGTTAATTAATTAATGCTTGTAGGACATAATAATA",
-  "ACAATTGAATGTCTGCACAGCCACTTTCCACACAGACATCATAACAAAAAATTTCCACCA",
-  "AACCCCCCCTCCCCCGCTTCTGGCCACAGCACTTAAACACATCTCTGCCAAACCCCAAAA",
-  "ACAAAGAACCCTAACACCAGCCTAACCAGATTTCAAATTTTATCTTTTGGCGGTATGCAC",
-  "TTTTAACAGTCACCCCCCAACTAACACATTATTTTCCCCTCCCACTCCCATACTACTAAT",
-  "CTCATCAATACAACCCCCGCCCATCCTACCCAGCACACACACACCGCTGCTAACCCCATA",
-  "CCCCGAACCAACCAAACCCCAAAGACACCCCCCACAGTTTATGTAGCTTACCTCCTCAAA",
-  "GCAATACACTGAAAATGTTTAGACGGGCTCACATCACCCCATAAACAAATAGGTTTGGTC",
-  "CTAGCCTTTCTATTAGCTCTTAGTAAGATTACACATGCAAGCATCCCCGTTCCAGTGAGT",
-  "TCACCCTCTAAATCACCACGATCAAAAGGAACAAGCATCAAGCACGCAGCAATGCAGCTC",
-].join('');
 
 /** A pick whose label is its own text, which is most of them. */
 const plain = (text: string): Pick => ({ label: text, text });
@@ -169,13 +122,6 @@ export const PICK_GROUPS: readonly PickGroup[] = [
   {
     label: 'extremes',
     items: ['AAAAAAAAAB', 'ABCDEFGH', 'GATTACAGATTACA', '0101010101010101'].map(plain),
-  },
-  {
-    label: 'the long ones',
-    items: [
-      { label: '📖 MOBY-DICK, PAGE ONE', text: normalize(PAGE_ONE) },
-      { label: '🧬 HUMAN MITOCHONDRIAL DNA', text: MITOCHONDRIAL_DNA },
-    ],
   },
 ];
 

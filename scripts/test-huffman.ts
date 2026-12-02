@@ -28,6 +28,20 @@ import { check, done } from './check.ts';
     return decode(h.encoded, h.root).text !== text;
   });
   check('every case decodes back to itself', bad.length === 0, bad.join(', '));
+
+  // Where each letter ends in the stream. A Huffman stream has no separators, so
+  // this is the only thing that lets anything land *on* a letter rather than
+  // part way into one — the decode highlight cuts the bitstream here so a lit
+  // path always reaches a leaf. Checked by decoding each prefix: a prefix that
+  // ends on a boundary yields exactly the characters up to it, with no bits
+  // stranded part way down the tree.
+  const wrong = cases.filter((text) => {
+    const h = buildHuffman(text);
+    if (h.symbolEnds.length !== [...text].length) return true;
+    if (h.symbolEnds[h.symbolEnds.length - 1] !== h.encoded.length) return true;
+    return h.symbolEnds.some((end, i) => decode(h.encoded.slice(0, end), h.root).text !== [...text].slice(0, i + 1).join(''));
+  });
+  check('every symbol boundary is where a letter really ends', wrong.length === 0, wrong.join(', '));
 }
 
 // --- MISSISSIPPI, the case everyone knows ----------------------------------

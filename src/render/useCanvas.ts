@@ -44,9 +44,31 @@ export function useCanvas(
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
 
+    // The next frame is booked *before* this one is drawn, and a throw is caught
+    // rather than allowed to escape. Both matter more than they look:
+    //
+    // The wall runs an Electron 14 shell — Chromium 93 — and one unsupported
+    // canvas call used to throw out of `draw`, skip the re-schedule below it,
+    // and stop the loop for good. The HTML panels kept rendering, so the exhibit
+    // sat there all day looking like it had lost its middle. Nobody watching
+    // could tell it from a blank centre by design.
+    //
+    // A frame is cheap and there are sixty a second, so the right response to a
+    // bad one is to draw the next one. Logged once, because a genuinely broken
+    // scene would otherwise write sixty lines a second into a console nobody is
+    // reading until the machine runs out of memory.
+    let complained = false;
     let raf = requestAnimationFrame(function loop() {
-      if (w > 0 && h > 0) draw.current(ctx, w, h);
       raf = requestAnimationFrame(loop);
+      if (w <= 0 || h <= 0) return;
+      try {
+        draw.current(ctx, w, h);
+      } catch (err) {
+        if (!complained) {
+          complained = true;
+          console.error('scene draw failed; the loop continues', err);
+        }
+      }
     });
 
     return () => {

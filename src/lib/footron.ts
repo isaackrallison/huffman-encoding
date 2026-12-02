@@ -11,37 +11,19 @@
  *
  *   { type: "submit", value: "<text>" }          build the code for this text
  *   { type: "random" }                           a random word from the built-in list
- *   { type: "demo", action: "play" | "stop" }    the attract reel
- *   { type: "speed", value: 0.5 | 1 | 2 }        merge animation speed
- *   { type: "replay" }                           run the decode walk again
  *
  * Anything unrecognized is ignored rather than thrown: the phone UI is built
  * from a different repo on a different schedule, so a controls panel newer than
- * the deployed wall build has to degrade, not crash. Numbers that arrive out of
- * range are clamped for the same reason — a phone that sends a speed this build
- * doesn't offer should still change the speed.
+ * the deployed wall build has to degrade, not crash. The same goes the other
+ * way — an older panel still sending the retired transport controls (demo,
+ * speed, replay) is dropped quietly instead of taking the page down.
  */
 import { useEffect, useRef } from 'react';
 import { Messaging } from '@footron/messaging';
 
-/**
- * Bounds on the animation-speed multiplier. Below this it stalls.
- *
- * The ceiling is a safety limit rather than a legibility one. Each merge lights
- * its pair once, so the build flashes at 1/MERGE_MS — 1.4 Hz at speed 1, and
- * 5.7 Hz at the 4× this used to allow, which is inside the band that triggers
- * photosensitive seizures on a screen this size. 2× holds it under 3 Hz, the
- * ceiling in WCAG 2.3.1. See MAX_FLASH_HZ in lib/timeline.ts.
- */
-export const MIN_SPEED = 0.25;
-export const MAX_SPEED = 2;
-
 export interface FootronHandlers {
   onSubmit: (raw: string) => void;
   onRandom: () => void;
-  onDemo: (on: boolean) => void;
-  onSpeed: (multiplier: number) => void;
-  onReplay: () => void;
   /** Called for every inbound message, before dispatch — resets the idle timer. */
   onActivity: () => void;
 }
@@ -49,7 +31,6 @@ export interface FootronHandlers {
 interface ControlMessage {
   type?: unknown;
   value?: unknown;
-  action?: unknown;
 }
 
 /**
@@ -60,10 +41,6 @@ interface ControlMessage {
 export function footronEnabled(search = window.location.search): boolean {
   const params = new URLSearchParams(search);
   return params.has('ftMsgUrl') || params.get('ftmsg') === '1';
-}
-
-function clamp(n: number, lo: number, hi: number): number {
-  return Math.min(hi, Math.max(lo, n));
 }
 
 /**
@@ -82,19 +59,6 @@ export function dispatchControlMessage(body: unknown, h: FootronHandlers): boole
       return true;
     case 'random':
       h.onRandom();
-      return true;
-    case 'demo':
-      // An absent action means play: the button that sends it is labelled "play".
-      h.onDemo(msg.action !== 'stop');
-      return true;
-    case 'speed':
-      // NaN and Infinity survive `typeof === 'number'` and would freeze or
-      // fast-forward the whole build, so they're rejected before clamping.
-      if (typeof msg.value !== 'number' || !Number.isFinite(msg.value) || msg.value <= 0) return false;
-      h.onSpeed(clamp(msg.value, MIN_SPEED, MAX_SPEED));
-      return true;
-    case 'replay':
-      h.onReplay();
       return true;
     default:
       return false;

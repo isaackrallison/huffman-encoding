@@ -60,6 +60,18 @@ export interface Huffman {
   codes: Map<string, string>;
   /** The full encoded message. */
   encoded: string;
+  /**
+   * Where each symbol ends in `encoded` — one bit index per character of
+   * `text`, the last being `encoded.length`.
+   *
+   * A Huffman stream has no separators: the only thing that says where one
+   * letter stops and the next starts is the walk down the tree. That is the
+   * point of the code and a nuisance for anything that needs to land *on* a
+   * letter, which is why the boundaries are recorded once here rather than
+   * rediscovered by re-walking the tree. The decode highlight uses them to
+   * make sure a lit path always reaches a leaf (see `Frame.lit`).
+   */
+  symbolEnds: number[];
   /** Bits a fixed-width code would need for the same message. */
   fixedBits: number;
   huffmanBits: number;
@@ -244,6 +256,14 @@ export function buildHuffman(text: string): Huffman {
   const root = queue[0];
   const codes = readCodes(root);
   const encoded = encode(text, codes);
+  const symbolEnds: number[] = [];
+  {
+    let at = 0;
+    for (const ch of text) {
+      at += codes.get(ch)!.length;
+      symbolEnds.push(at);
+    }
+  }
   const fixedBits = text.length * ASCII_BITS;
   const huffmanBits = encoded.length;
 
@@ -261,6 +281,7 @@ export function buildHuffman(text: string): Huffman {
     steps,
     codes,
     encoded,
+    symbolEnds,
     fixedBits,
     huffmanBits,
     tableBits,

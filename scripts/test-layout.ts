@@ -149,17 +149,21 @@ const TEXTS = ['MISSISSIPPI', 'SENSELESSNESS', 'THE QUICK BROWN FOX JUMPS OVER T
   check('the decode line stays on screen', R.decodeY < 1216);
   const meets = (a: number, b: number) => Math.abs(a - b) < 1e-9;
   check('the tree sits above the leaf row', meets(R.tree.y + R.tree.h, R.histogram.y));
-  check('the histogram clears the ribbons', R.histogram.y + R.histogram.h < R.ascii.y);
-  check('the ribbons do not overlap', R.ascii.y + R.ascii.h < R.huffman.y);
-  check('the decode line clears the huffman ribbon', R.huffman.y + R.huffman.h < R.decodeY);
+  // The Huffman ribbon sits directly under the tree that produced it, with the
+  // ASCII bar it is measured against below that — so a visitor can read a leaf
+  // straight down into its bits without an unrelated bar in between.
+  check('the histogram clears the ribbons', R.histogram.y + R.histogram.h < R.huffman.y);
+  check('the huffman ribbon is the one nearest the tree', R.huffman.y < R.ascii.y);
+  check('the ribbons do not overlap', R.huffman.y + R.huffman.h < R.ascii.y);
+  check('the decode line clears both ribbons', R.ascii.y + R.ascii.h < R.decodeY);
 
   // The same picture has to survive a 16:9 development window.
   const wide = regionsFor(1280, 720);
   check(
     '16:9 keeps the same vertical order',
     meets(wide.tree.y + wide.tree.h, wide.histogram.y) &&
-      wide.histogram.y + wide.histogram.h < wide.ascii.y &&
-      wide.ascii.y + wide.ascii.h < wide.huffman.y &&
+      wide.histogram.y + wide.histogram.h < wide.huffman.y &&
+      wide.huffman.y + wide.huffman.h < wide.ascii.y &&
       wide.decodeY < 720
   );
 
